@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "Please cite the released version and exact commit recorded in your export manifest. Add a repository URL or DOI after publishing this repository."
+title: "GLARE-video-timestamp-extractor"
+type: software
+version: 0.1.0
+date-released: 2026-10-08
+authors:
+  - name: "GLARE research team"
+abstract: "Frame-by-frame OCR of burned-in video clocks, preserving displayed timestamp precision and export provenance."
