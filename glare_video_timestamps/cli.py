@@ -8,6 +8,7 @@ from pathlib import Path
 from . import __version__
 from .batch import extract_inputs
 from .extraction import DEFAULT_MODEL, DEFAULT_ROI
+from .light import DEFAULT_LAMP_ROI, LightConfig
 
 
 def build_parser():
@@ -29,6 +30,19 @@ def build_parser():
     parser.add_argument("--device", default="cpu", help="Paddle execution device, e.g. cpu or gpu:0.")
     parser.add_argument("--model", default=DEFAULT_MODEL, dest="model_name")
     parser.add_argument("--model-dir", type=Path, help="Optional archived local recognition model directory.")
+    parser.add_argument("--lamp-roi", type=int, nargs=4, default=DEFAULT_LAMP_ROI,
+                        metavar=("X", "Y", "WIDTH", "HEIGHT"), help="Visible light-source crop; default 970 0 100 70.")
+    parser.add_argument("--no-light-detection", action="store_true", help="Export timestamps only; useful when the source is not visible.")
+    parser.add_argument("--light-events-only", action="store_true", help="Add/recompute light events in existing verified timestamp bundles without running OCR again.")
+    parser.add_argument("--lamp-channel", choices=("rgb", "red", "green", "blue", "gray"), default="rgb",
+                        help="RGB tests channels separately to detect dim single-primary transitions.")
+    parser.add_argument("--lamp-min-edge", type=float, default=2.0, help="Minimum mean-channel edge in camera units (0–255).")
+    parser.add_argument("--lamp-noise-multiplier", type=float, default=8.0, help="Channel threshold also exceeds this multiple of robust difference noise.")
+    parser.add_argument("--lamp-confirmation-frames", type=int, default=3, help="Neighbouring frames used to confirm persistence; event stays on the original edge frame.")
+    parser.add_argument("--lamp-min-off-frames", type=int, default=30, help="Post-offset guard against camera exposure recovery. Reduce for rapid pulses.")
+    parser.add_argument("--lamp-dark-percentile", type=float, default=10.0, help="Percentile estimating dark-reference levels; assumes some dark frames.")
+    parser.add_argument("--initial-light-state", choices=("auto", "on", "off"), default="auto")
+    parser.add_argument("--lamp-edge-window-frames", type=int, default=8, help="Keep the strongest observed edge within this short local window; reduce for rapid colour/pulse sequences.")
     limits = parser.add_mutually_exclusive_group()
     limits.add_argument("--max-frames", type=int, help="Decode only this many initial frames per video (a bounded test).")
     limits.add_argument("--test-duration-seconds", type=float, help="Bounded test: convert nominal AVI seconds to a frame limit; not a wall-clock limit.")
@@ -54,6 +68,12 @@ def main(arguments=None):
             test_duration_seconds=args.test_duration_seconds,
             overwrite=args.overwrite, require_released_checkout=args.require_release,
             progress=not args.no_progress, progress_step=args.progress_step,
+            lamp_roi=None if args.no_light_detection else tuple(args.lamp_roi),
+            lamp_config=LightConfig(args.lamp_channel, args.lamp_min_edge,
+                                    args.lamp_noise_multiplier, args.lamp_confirmation_frames,
+                                    args.lamp_min_off_frames, args.lamp_dark_percentile, args.initial_light_state,
+                                    args.lamp_edge_window_frames),
+            light_events_only=args.light_events_only,
         )
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}", file=sys.stderr)

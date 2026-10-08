@@ -69,7 +69,7 @@ class ExportTests(unittest.TestCase):
         """Run real decoding with deterministic OCR and return CSV/QC/manifest."""
         manifest = extract_video(self.video, self.output, progress=False,
                                  recognizer_provider=lambda: Recognizer(readings),
-                                 provenance=self.provenance, **kwargs)
+                                 provenance=self.provenance, lamp_roi=None, **kwargs)
         with (self.output / "frame_timestamps.csv").open(newline="") as handle:
             rows = list(csv.DictReader(handle))
         qc = json.loads((self.output / "qc.json").read_text())
@@ -120,7 +120,7 @@ class ExportTests(unittest.TestCase):
         _, _, first = self.export([Result("14:49:31")] * 4)
         provider = Mock(side_effect=RuntimeError("must not load OCR"))
         reused = extract_video(self.video, self.output, progress=False,
-                               recognizer_provider=provider, provenance=self.provenance)
+                               recognizer_provider=provider, provenance=self.provenance, lamp_roi=None)
         self.assertTrue(reused["reused"])
         provider.assert_not_called()
         (self.output / "frame_timestamps.csv").write_text("altered")

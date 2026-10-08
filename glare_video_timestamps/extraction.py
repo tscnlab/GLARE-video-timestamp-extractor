@@ -7,18 +7,20 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
 from . import __version__
 from .parsing import parse_timestamp
+from .light import DEFAULT_LAMP_ROI, EVENT_FIELDS, MEASUREMENT_FIELDS, LightConfig, detect_light_transitions, measure_lamp
 from .provenance import get_provenance, require_release, runtime_metadata, sha256_file, utc_now
 
 
 DEFAULT_ROI = (238, 2, 220, 36)
 DEFAULT_MODEL = "PP-OCRv6_medium_rec"
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 CSV_FIELDS = ["frame_index", "timestamp", "timestamp_kind", "fraction_digits",
               "timestamp_precision_s", "clock_seconds", "confidence", "status",
               "sequence_warning", "raw_text", "normalized_text"]
@@ -83,7 +85,7 @@ def validate_options(roi, scale, batch_size, min_confidence, fraction_digits, ma
 
 def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
                         min_confidence, timestamp_format, frame_limit, progress,
-                        progress_step, expected_frames):
+                        progress_step, expected_frames, lamp_roi=None):
     """Write one raw OCR observation per decoded frame using bounded batch memory.
 
     Returns decoded count and high-confidence format/precision counts. No frame
@@ -93,11 +95,13 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
     x, y, width, height = roi
     images = []
     indices = []
+    lamp_rows = []
     counts = Counter()
     decoded = 0
     recognized = 0
     last_progress = 0
-    fields = ["frame_index", "raw_text", "normalized_text", "confidence", "status"]
+    started = time.perf_counter()
+    fields = ["frame_index", "raw_text", "normalized_text", "confidence", "status", *MEASUREMENT_FIELDS]
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
@@ -108,7 +112,7 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
             results = list(recognizer.predict(images, batch_size=batch_size))
             if len(results) != len(indices):
                 raise ValueError("OCR returned a different number of results than input frames")
-            for index, result in zip(indices, results):
+            for index, result, lamp in zip(indices, results, lamp_rows):
                 values = result.json["res"]
                 text = str(values["rec_text"])
                 confidence = float(values["rec_score"])
@@ -122,14 +126,19 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
                 writer.writerow({"frame_index": index, "raw_text": text,
                                  "normalized_text": normalized,
                                  "confidence": confidence if math.isfinite(confidence) else "",
-                                 "status": status})
+                                 "status": status, **lamp})
             if progress and (decoded - last_progress >= progress_step or decoded == expected_frames):
                 denominator = expected_frames if expected_frames is not None else "?"
-                print(f"  decoded {decoded}/{denominator} frames; valid OCR {recognized}",
+                elapsed = time.perf_counter() - started
+                rate = decoded / elapsed if elapsed > 0 else 0
+                remaining = max(0, expected_frames - decoded) / rate if expected_frames and rate else None
+                eta = f"; ETA {remaining / 3600:.2f} h" if remaining is not None else ""
+                print(f"  decoded {decoded}/{denominator} frames; valid OCR {recognized}; {rate:.1f} frames/s{eta}",
                       file=sys.stderr, flush=True)
                 last_progress = decoded
             images.clear()
             indices.clear()
+            lamp_rows.clear()
 
         while frame_limit is None or decoded < frame_limit:
             read, frame = video.read()
@@ -140,6 +149,7 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
                 raise ValueError(f"ROI {roi} exceeds decoded frame shape {frame.shape}")
             images.append(cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC))
             indices.append(decoded)
+            lamp_rows.append(measure_lamp(frame, lamp_roi) if lamp_roi is not None else {})
             decoded += 1
             if len(images) == batch_size:
                 recognize_batch()
@@ -150,6 +160,60 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
     if expected_frames is not None and decoded < expected_frames:
         raise ValueError(f"Decoding stopped at frame {decoded}; expected {expected_frames}. No incomplete export was published.")
     return decoded, counts
+
+
+def add_light_annotations(mapping, observations, output, transitions_output, lamp_config=None):
+    """Attach physical frame events and their exact observed OCR readings.
+
+    This pass reads already collected lamp measurements and timestamps only;
+    it neither decodes videos again nor runs additional OCR. Event timestamps
+    remain missing when OCR at the event frame failed. Raw RGB/gray measurements
+    are retained so detections can be inspected/recomputed independently.
+    """
+    import numpy as np
+    values = None
+    states = None
+    events = []
+    light_qc = {"enabled": False}
+    if lamp_config is not None:
+        with observations.open(newline="", encoding="utf-8") as source:
+            values = np.asarray([[float(row[name]) for name in MEASUREMENT_FIELDS]
+                                 for row in csv.DictReader(source)])
+        states, events, light_qc = detect_light_transitions(values, lamp_config)
+    by_frame = {row["frame_index"]: row for row in events}
+    enriched_events = []
+    output_fields = [*CSV_FIELDS, *MEASUREMENT_FIELDS, "light_state", "lights_on", "lights_off", "light_cycle_id"]
+    active_cycle = ""
+    with mapping.open(newline="", encoding="utf-8") as source, output.open("w", newline="", encoding="utf-8") as destination:
+        writer = csv.DictWriter(destination, fieldnames=output_fields)
+        writer.writeheader()
+        for row in csv.DictReader(source):
+            row = {key: row[key] for key in CSV_FIELDS}
+            frame = int(row["frame_index"])
+            event = by_frame.get(frame)
+            if event is not None:
+                active_cycle = event["cycle_id"]
+                enriched = {**event, **{key: row[key] for key in (
+                    "timestamp", "timestamp_kind", "fraction_digits", "timestamp_precision_s", "clock_seconds")},
+                    "ocr_confidence": row["confidence"], "timestamp_status": row["status"]}
+                if not row["timestamp"]:
+                    enriched["quality_status"] += "_no_timestamp"
+                enriched_events.append(enriched)
+            row.update({name: float(values[frame, index]) if values is not None else ""
+                        for index, name in enumerate(MEASUREMENT_FIELDS)})
+            row.update({"light_state": str(states[frame]) if states is not None else "DISABLED",
+                        "lights_on": int(event is not None and event["transition"] == "lights_on") if states is not None else "",
+                        "lights_off": int(event is not None and event["transition"] == "lights_off") if states is not None else "",
+                        "light_cycle_id": active_cycle if states is not None else ""})
+            writer.writerow(row)
+            if event is not None and event["transition"] == "lights_off":
+                active_cycle = ""
+    with transitions_output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=EVENT_FIELDS)
+        writer.writeheader()
+        writer.writerows(enriched_events)
+    light_qc["transition_timestamp_missing_count"] = sum(not row["timestamp"] for row in enriched_events)
+    return light_qc
 
 
 def finalize_mapping(observations, output, counts, *, timestamp_format="auto", fraction_digits="auto"):
@@ -245,7 +309,7 @@ def matching_export(output, input_identity, config):
         if manifest.get("input_video_identity") != input_identity or manifest.get("extraction_config") != config:
             return None
         hashes = manifest.get("output_hashes", {})
-        if set(hashes) != {"frame_timestamps.csv", "qc.json"}:
+        if set(hashes) != {"frame_timestamps.csv", "light_transitions.csv", "qc.json"}:
             return None
         if any(sha256_file(output / name) != value for name, value in hashes.items()):
             return None
@@ -264,7 +328,9 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
                   fraction_digits="auto", device="cpu", model_name=DEFAULT_MODEL,
                   model_dir=None, max_frames=None, test_duration_seconds=None,
                   overwrite=False, require_released_checkout=False, progress=True,
-                  progress_step=300, recognizer_provider=None, provenance=None):
+                  progress_step=300, recognizer_provider=None, provenance=None,
+                  lamp_roi=DEFAULT_LAMP_ROI, lamp_config=LightConfig(),
+                  light_events_only=False):
     """Export one row per decoded frame and return the provenance manifest.
 
     Full exports hash the raw video. Bounded tests identify it by filename,
@@ -279,11 +345,22 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
     if not input_video.is_file():
         raise FileNotFoundError(input_video)
     validate_options(roi, scale, batch_size, min_confidence, fraction_digits, max_frames, test_duration_seconds)
+    if lamp_roi is not None:
+        validate_options(lamp_roi, scale, batch_size, min_confidence, fraction_digits, max_frames, test_duration_seconds)
+        lamp_config.validate()
     if timestamp_format not in {"auto", "clock", "datetime"} or progress_step < 1:
         raise ValueError("Invalid timestamp format or progress_step")
     provenance = provenance if provenance is not None else get_provenance()
     if require_released_checkout:
         require_release(provenance)
+    if light_events_only:
+        if lamp_roi is None or max_frames is not None or test_duration_seconds is not None:
+            raise ValueError("Light-events-only requires a lamp ROI and uses the existing export's frame count, not a new frame limit")
+        from .augmentation import augment_light_events
+        return augment_light_events(input_video, output, lamp_roi=lamp_roi,
+                                    lamp_config=lamp_config, provenance=provenance,
+                                    progress=progress, progress_step=progress_step,
+                                    overwrite=overwrite)
     runtime = runtime_metadata()
     stat = input_video.stat()
     is_test = max_frames is not None or test_duration_seconds is not None
@@ -303,11 +380,14 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
               "custom_model_hashes": custom_model_hashes,
               "max_frames": max_frames, "test_duration_seconds": test_duration_seconds,
               "extractor_release": provenance, "package_versions": runtime["packages"],
+              "light_detection": {"enabled": lamp_roi is not None,
+                                  "roi": list(lamp_roi) if lamp_roi is not None else None,
+                                  "parameters": lamp_config.to_dict() if lamp_roi is not None else None},
               "interpolation": False}
     existing = matching_export(output, identity, config)
     if existing and not overwrite:
         return {**existing, "reused": True}
-    if not overwrite and any((output / name).exists() for name in ("frame_timestamps.csv", "qc.json", "manifest.json")):
+    if not overwrite and any((output / name).exists() for name in ("frame_timestamps.csv", "light_transitions.csv", "qc.json", "manifest.json")):
         raise FileExistsError(f"Existing export is incomplete or differs: {output}. Use a new output folder or --overwrite.")
     video = cv2.VideoCapture(str(input_video))
     if not video.isOpened():
@@ -319,6 +399,10 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
         x, y, width, height = roi
         if x + width > metadata["frame_width"] or y + height > metadata["frame_height"]:
             raise ValueError(f"ROI {roi} exceeds {metadata['frame_width']}x{metadata['frame_height']} video")
+        if lamp_roi is not None:
+            lamp_x, lamp_y, lamp_width, lamp_height = lamp_roi
+            if lamp_x + lamp_width > metadata["frame_width"] or lamp_y + lamp_height > metadata["frame_height"]:
+                raise ValueError(f"Lamp ROI {lamp_roi} exceeds video dimensions. Configure --lamp-roi or --no-light-detection.")
         limit = max_frames
         if test_duration_seconds is not None:
             if metadata["nominal_fps"] is None:
@@ -336,9 +420,15 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
             batch_size=batch_size, min_confidence=min_confidence,
             timestamp_format=timestamp_format, frame_limit=limit,
             progress=progress, progress_step=progress_step, expected_frames=expected,
+            lamp_roi=lamp_roi,
         )
-        qc = finalize_mapping(staging / "observations.csv", staging / "frame_timestamps.csv", counts,
+        qc = finalize_mapping(staging / "observations.csv", staging / "timestamp_mapping.csv", counts,
                               timestamp_format=timestamp_format, fraction_digits=fraction_digits)
+        qc["light_detection"] = add_light_annotations(
+            staging / "timestamp_mapping.csv", staging / "observations.csv",
+            staging / "frame_timestamps.csv", staging / "light_transitions.csv",
+            lamp_config if lamp_roi is not None else None,
+        )
         qc["reported_frame_count_matches"] = (decoded == expected) if expected is not None else None
         write_json(staging / "qc.json", qc)
         # Detect a source being replaced or modified while it is processed.
@@ -351,7 +441,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
             "input_video_identity": identity, "source_video": metadata,
             "decoded_frame_count": decoded, "extraction_scope": "bounded_test" if is_test else "full_video",
             "extraction_config": config, "runtime": runtime, "ocr_model": weights,
-            "output_hashes": {name: sha256_file(staging / name) for name in ("frame_timestamps.csv", "qc.json")},
+            "output_hashes": {name: sha256_file(staging / name) for name in ("frame_timestamps.csv", "light_transitions.csv", "qc.json")},
             "generated_at": utc_now(), "timestamp_source": "burned_in_display_ocr",
             "timezone_policy": "Not inferred: clock-only readings have no date, and displayed datetimes have no timezone",
             "precision_policy": "Preserve observed precision; no interpolation or filling",
@@ -361,7 +451,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
         output.mkdir(parents=True, exist_ok=True)
         # Publish manifest last. A concurrent reader cannot accept a new mixed
         # bundle while its CSV/QC hashes still differ from the old manifest.
-        for name in ("frame_timestamps.csv", "qc.json", "manifest.json"):
+        for name in ("frame_timestamps.csv", "light_transitions.csv", "qc.json", "manifest.json"):
             os.replace(staging / name, output / name)
         return manifest
     finally:

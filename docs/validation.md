@@ -52,3 +52,24 @@ isolated Git repositories for source/version checks. They verify:
 - clean tagged lockfile-backed releases and dirty-checkout rejection.
 
 Run the tests with `uv run --locked python -m unittest discover -s tests -v`.
+
+## Light-transition validation (0.2.0)
+
+The entire local participant-55 validation video (12,302 frames) was decoded
+for lamp measurements without additional OCR. All 10 on/off edges for its five
+visible stimuli matched the earlier bright-pixel detector's original frame
+indices exactly: 363/1176, 2207/3284, 4291/5368, 6401/7478 and 8465/9503.
+
+Retained GLARE-W gray source-ROI traces from the timing report were replayed as
+monochrome RGB measurements. All six illustrated onset/offset windows matched
+the previous audit's exact detected frame: participant 300 trials 1 and 4, and
+participant 332 trial 1. This verifies replay of those saved measurements; it
+is not a fresh whole-cohort RGB validation. No full network-volume extraction
+was started for this test.
+
+Additional tests cover dim red, green and blue steps (3 camera units), one-frame
+artifacts, camera exposure recovery, changing colour while continuously lit,
+start-on recordings, early ramp precursors and exact same-frame timestamp
+joining. An encoded dim-blue test retains a physical onset even when OCR fails
+on that frame, leaving its timestamp blank. Legacy-bundle augmentation is
+verified to preserve every original clock/OCR field without loading a model.

@@ -1,7 +1,8 @@
 # GLARE-video-timestamp-extractor
 
 Export a CSV mapping **every decoded video frame** to its burned-in clock or
-datetime reading. This package runs independently of Py-Feat and Pylids and can
+datetime reading, together with visible light-source on/off transitions.
+This package runs independently of Py-Feat and Pylids and can
 be imported by light-duration or other analyses.
 
 The extractor preserves the precision actually displayed. GLARE-W clocks such
@@ -87,6 +88,7 @@ One file input creates:
 exports/
   video_stem/
     frame_timestamps.csv
+    light_transitions.csv
     qc.json
     manifest.json
   batch_summary.json
@@ -109,6 +111,10 @@ extraction rather than overwriting another recording.
 | `status` | `recognized`, `invalid_format`, `low_confidence`, `unexpected_precision` or `unexpected_format`. |
 | `sequence_warning` | Backward timestamp or natural midnight rollover; readings are never repaired. |
 | `raw_text`, `normalized_text` | Original OCR result and auditable glyph/whitespace normalization. |
+| `lamp_red_mean`, `lamp_green_mean`, `lamp_blue_mean`, `lamp_gray_mean` | Unsmoothed source-ROI camera measurements (0–255 units). |
+| `light_state` | Camera-inferred `ON`, `OFF`, `UNKNOWN` for an unclassifiable steady source, or `DISABLED`. |
+| `lights_on`, `lights_off` | 1 only on the detected physical transition frame, otherwise 0; blank when detection is disabled. |
+| `light_cycle_id` | Pairing ID during a detected light interval, including its offset frame; blank when unpaired/outside it. |
 
 Example whole-second output:
 
@@ -131,6 +137,82 @@ may represent both types as POSIXct/datetime internally; continue carrying
 precisely measured frame times. No unique timestamp is promised: repeated clock
 readings are expected in low-resolution displays.
 
+## Visible light-source transitions
+
+Detection is on by default with `--lamp-roi 970 0 100 70`, the top-centre
+source region used in the GLARE-W timing audit. Configure this region for other
+camera layouts; use `--no-light-detection` when the source is not visible.
+
+`light_transitions.csv` contains one row for each confirmed `lights_on` or
+`lights_off` edge, with its original zero-based frame index, previous frame,
+cycle ID, **same-frame OCR timestamp and its original precision**, edge channel,
+edge magnitude, effective threshold and QC. Failed OCR leaves an event timestamp
+blank and marks it `*_no_timestamp`; the physical event itself is retained.
+The per-frame CSV also contains transition flags, source state and raw lamp
+measurements. The flags identify individual transition frames; `light_state`
+describes the inferred interval. They are physical video labels, not protocol
+annotations and not indicators of exactly zero lux.
+
+The method extends the consecutive-frame source-ROI changes used in the GLARE-W
+light-duration analysis. Default `--lamp-channel rgb` tests red, green and blue
+separately rather than down-weighting red/blue through gray conversion. It thus
+supports white light and dim single-primary pulses in one recording. A colour
+change while any selected channel remains lit does not create a spurious off/on
+pair. No condition labels, stimulus duration or white-only brightness threshold
+are assumed.
+
+Sensitivity is explicit: the channel threshold is the greater of
+`--lamp-min-edge` (default 2 mean camera units) and `--lamp-noise-multiplier`
+(default 8) times robust frame-difference noise. Three neighbouring frames
+confirm persistence. The strongest observed edge within an eight-frame window
+is retained, preventing a small ramp precursor from borrowing confirmation
+from the later large edge. A 30-frame post-off guard suppresses camera exposure
+recovery. These are frame counts, not times inferred from nominal FPS.
+
+For especially dim primaries, inspect the raw lamp traces and lower the minimum
+edge if necessary:
+
+```bash
+uv run --locked python extract_video_timestamps.py \
+  --input "/path/to/video.mp4" --output-folder exports \
+  --lamp-roi 970 0 100 70 --lamp-channel rgb --lamp-min-edge 1
+```
+
+For rapid pulses or colour switching, reduce `--lamp-edge-window-frames` and
+`--lamp-min-off-frames` to match the protocol (for example 1 and 0). This removes
+some protection against camera artifacts. `--initial-light-state on/off` can
+override automatic startup inference, which uses the first major edge's
+direction. Steady clips without a usable edge have state `UNKNOWN` in auto mode.
+
+Detection assumes a fixed ROI directly showing the source and some dark frames
+for noise/reference calibration. Automatic camera exposure, movements/occlusion,
+source saturation and signals below camera sensitivity require visual QC.
+Synthetic tests cover dim red/green/blue pulses; true colour-camera sensitivity
+still needs checking on the corresponding study's raw videos. This is not a
+calibrated light meter. The clock precision rule remains unchanged: **a
+whole-second clock yields whole-second event timestamps, never inferred ms**.
+
+### Add lights to already completed timestamp exports
+
+If you already extracted clocks with version 0.1.0, the expensive OCR need not
+be repeated. With the same input/output layout, run:
+
+```bash
+uv run --locked python extract_video_timestamps.py \
+  --input "/path/to/raw" --output-folder "/path/to/existing_exports" \
+  --recursive --light-events-only
+```
+
+This explicit mode re-decodes video pixels and replaces each verified bundle
+with light-enriched CSVs after successful staging. It preserves every original
+timestamp/OCR field verbatim and records the original timestamp extractor
+version, settings, model and CSV hash in `timestamp_origin`. It never loads OCR.
+It refuses altered exports or a different raw video. It uses the existing
+export's frame count, including bounded tests, and cannot be combined with a new
+`--max-frames`/duration limit. Unfinished timestamp extractions still need OCR;
+this mode operates only on completed bundles. Repeating identical augmentation
+reuses its verified outputs.
+
 ## QC, errors and reruns
 
 `qc.json` reports decoded/recognized/rejected counts, coverage, detected format
@@ -138,6 +220,9 @@ and precision, repeated readings, backward readings and midnight rollovers.
 The quality status warns if coverage is below 90% or unexpected backward
 readings occur. These warnings do not silently discard data. A parsed but
 backward reading stays visible with `sequence_warning` for downstream review.
+The `light_detection` section separately records effective channel thresholds,
+noise, dark references, on/off counts, unpaired/incomplete cycles and events with
+missing OCR. Inspect this alongside timestamp QC.
 
 If decoding stops before the frame count reported by the video container, the
 export fails and no incomplete mapping is published. Investigate that video's
@@ -165,6 +250,18 @@ marked `bounded_test` in the manifest and never mistaken for full extractions.
 Full runs SHA-256 hash the original video; bounded tests use filename, size and
 mtime to avoid reading a multi-gigabyte file solely to hash a tiny test.
 
+## Runtime
+
+The current CPU recognizer OCRs every frame. A warm-model benchmark on the
+development Mac processed 96 actual clock crops in 10.36 s (~9.3 frames/s).
+The saved GLARE-W inventory contains 2,074,610 frames across 24 videos: about
+62 hours of OCR alone, with roughly 3–4 days sensible for a full run after
+decoding, file/network IO and sustained-load slowdown. Progress now prints
+observed frames/s and a per-video ETA. Keep the machine awake and the raw volume
+available. This estimate applies to the default CPU model, crop, scale and batch
+size; other hardware/settings can differ. The source-pixel pass is much cheaper
+and does not require extra OCR. See [docs/performance.md](docs/performance.md).
+
 ## Citation and publication
 
 Each `manifest.json` records package version, exact Git commit, tags, clean/dirty
@@ -182,7 +279,8 @@ uv run --locked python extract_video_timestamps.py \
 ```
 
 The guard refuses an untagged, dirty or unlocked checkout before loading OCR.
-The first local release is `v0.1.0`. Cite the repository's published release URL
+The timestamp-only release is `v0.1.0`; version `0.2.0` adds source transitions.
+Cite the repository's published release URL
 (and an archival DOI when available), plus the release and full commit listed
 in the manifest. `CITATION.cff` supplies software citation metadata; no public
 URL or DOI is invented before the repository is published.
