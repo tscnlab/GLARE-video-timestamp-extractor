@@ -1,19 +1,16 @@
 """Check physical source edges, coloured primaries and exact timestamp joins."""
 
 import csv
-import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
 import cv2
 import numpy as np
 
-from glare_video_timestamps.extraction import CSV_FIELDS, extract_video
-from glare_video_timestamps.provenance import sha256_file
+from glare_video_timestamps.extraction import extract_video
 from glare_video_timestamps.light import LightConfig, detect_light_transitions
-from test_extraction import Recognizer, Result, make_video
+from test_extraction import Recognizer, Result
 
 
 def lamp_array(rgb):
@@ -151,44 +148,6 @@ class LightExportTests(unittest.TestCase):
             self.assertEqual(rows[40]["lights_off"], "1")
             self.assertEqual(rows[39]["light_state"], "ON")
             self.assertIn("light_transitions.csv", manifest["output_hashes"])
-
-    def test_legacy_timestamp_bundle_can_gain_lights_without_repeating_ocr(self):
-        """A version-0.1 bundle retains exact clocks and its original source identity."""
-        with tempfile.TemporaryDirectory() as value:
-            root = Path(value)
-            video = root / "source.avi"
-            output = root / "export"
-            make_video(video)
-            old = extract_video(video, output, lamp_roi=None,
-                                recognizer_provider=lambda: Recognizer([Result("10:33:28")] * 4),
-                                provenance={"version": "0.1.0", "release_id": "v0.1.0"}, progress=False)
-            with (output / "frame_timestamps.csv").open() as handle:
-                original_rows = [{key: row[key] for key in CSV_FIELDS} for row in csv.DictReader(handle)]
-            # Construct the real older schema: timestamp-only CSV and two
-            # artifact hashes. Augmentation must not depend on new columns.
-            with (output / "frame_timestamps.csv").open("w", newline="") as handle:
-                writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
-                writer.writeheader()
-                writer.writerows(original_rows)
-            old["export_schema_version"] = "1.0.0"
-            old["extractor_version"] = "0.1.0"
-            old["output_hashes"] = {name: sha256_file(output / name) for name in ("frame_timestamps.csv", "qc.json")}
-            (output / "manifest.json").write_text(json.dumps(old))
-            (output / "light_transitions.csv").unlink()
-            provider = Mock(side_effect=RuntimeError("OCR must not be loaded"))
-            new_release = {"version": "0.2.0", "release_id": "v0.2.0"}
-            updated = extract_video(video, output, light_events_only=True,
-                                    lamp_roi=(20, 45, 30, 25), recognizer_provider=provider,
-                                    provenance=new_release, progress=False)
-            provider.assert_not_called()
-            self.assertEqual(updated["timestamp_origin"]["extractor_release"]["release_id"], "v0.1.0")
-            with (output / "frame_timestamps.csv").open() as handle:
-                updated_rows = [{key: row[key] for key in CSV_FIELDS} for row in csv.DictReader(handle)]
-            self.assertEqual(updated_rows, original_rows)
-            reused = extract_video(video, output, light_events_only=True,
-                                   lamp_roi=(20, 45, 30, 25), recognizer_provider=provider,
-                                   provenance=new_release, progress=False)
-            self.assertTrue(reused["reused"])
 
 
 if __name__ == "__main__":

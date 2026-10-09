@@ -33,7 +33,6 @@ def build_parser():
     parser.add_argument("--lamp-roi", type=int, nargs=4, default=DEFAULT_LAMP_ROI,
                         metavar=("X", "Y", "WIDTH", "HEIGHT"), help="Visible light-source crop; default 970 0 100 70.")
     parser.add_argument("--no-light-detection", action="store_true", help="Export timestamps only; useful when the source is not visible.")
-    parser.add_argument("--light-events-only", action="store_true", help="Add/recompute light events in existing verified timestamp bundles without running OCR again.")
     parser.add_argument("--lamp-channel", choices=("rgb", "red", "green", "blue", "gray"), default="rgb",
                         help="RGB tests channels separately to detect dim single-primary transitions.")
     parser.add_argument("--lamp-min-edge", type=float, default=2.0, help="Minimum mean-channel edge in camera units (0–255).")
@@ -73,7 +72,6 @@ def main(arguments=None):
                                     args.lamp_noise_multiplier, args.lamp_confirmation_frames,
                                     args.lamp_min_off_frames, args.lamp_dark_percentile, args.initial_light_state,
                                     args.lamp_edge_window_frames),
-            light_events_only=args.light_events_only,
         )
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}", file=sys.stderr)

@@ -18,8 +18,10 @@ def visible_path(path, root):
 def discover_videos(inputs, output_folder, recursive=False):
     """Return sorted (video, bundle-folder) pairs with collision checks.
 
-    A file maps to output/<stem>/. A folder preserves each video's relative
-    directories under the output root, replacing the filename by its stem.
+    Participant videos map directly to output/<participant>/, without a video
+    stem subfolder. Recursive folders preserve relative parent directories.
+    Numeric single-participant folders/files retain the participant ID even
+    when supplied directly. Generic top-level videos still use their stems.
     Resource forks/hidden paths and any output subtree are excluded. Different
     videos mapping to one bundle cause an error before extraction starts.
     """
@@ -30,7 +32,8 @@ def discover_videos(inputs, output_folder, recursive=False):
         if source.is_file():
             if source.suffix.lower() not in VIDEO_EXTENSIONS or source.name.startswith("."):
                 raise ValueError(f"Unsupported video input: {source.name}")
-            pairs = [(source, Path(source.stem))]
+            relative = Path(source.parent.name if source.parent.name.isdigit() else source.stem)
+            pairs = [(source, relative)]
         elif source.is_dir():
             iterator = source.rglob("*") if recursive else source.iterdir()
             pairs = []
@@ -39,7 +42,9 @@ def discover_videos(inputs, output_folder, recursive=False):
                     resolved = path.resolve()
                     if output == resolved or output in resolved.parents:
                         continue
-                    relative = path.relative_to(source).with_suffix("")
+                    relative = path.relative_to(source).parent
+                    if relative == Path("."):
+                        relative = Path(source.name if source.name.isdigit() else path.stem)
                     pairs.append((resolved, relative))
         else:
             raise FileNotFoundError(f"Input not found: {source}")
@@ -47,7 +52,7 @@ def discover_videos(inputs, output_folder, recursive=False):
             destination = output / relative
             previous = found.get(destination)
             if previous is not None and previous != video:
-                raise ValueError(f"Two videos map to {destination}: {previous.name}, {video.name}. Use separate output roots.")
+                raise ValueError(f"Two videos map to {destination}: {previous.name}, {video.name}. Each participant/session must contain one video; use separate input/output roots for multiple recordings.")
             found[destination] = video
     if not found:
         raise ValueError("No videos found. Use --recursive for nested participant folders.")

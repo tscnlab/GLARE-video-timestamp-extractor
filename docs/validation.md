@@ -53,7 +53,7 @@ isolated Git repositories for source/version checks. They verify:
 
 Run the tests with `uv run --locked python -m unittest discover -s tests -v`.
 
-## Light-transition validation (0.2.0)
+## Light-transition validation (development)
 
 The entire local participant-55 validation video (12,302 frames) was decoded
 for lamp measurements without additional OCR. All 10 on/off edges for its five
@@ -71,5 +71,4 @@ Additional tests cover dim red, green and blue steps (3 camera units), one-frame
 artifacts, camera exposure recovery, changing colour while continuously lit,
 start-on recordings, early ramp precursors and exact same-frame timestamp
 joining. An encoded dim-blue test retains a physical onset even when OCR fails
-on that frame, leaving its timestamp blank. Legacy-bundle augmentation is
-verified to preserve every original clock/OCR field without loading a model.
+on that frame, leaving its timestamp blank.

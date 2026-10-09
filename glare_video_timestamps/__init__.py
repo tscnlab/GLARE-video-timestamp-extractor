@@ -1,6 +1,6 @@
 """Extract displayed timestamps without inferring additional precision."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def extract_video(*args, **kwargs):

@@ -1,5 +1,7 @@
 """Check folder layout, hidden inputs, output collisions and batch errors."""
 
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,7 +26,7 @@ class BatchTests(unittest.TestCase):
             output = root / "exports"
             jobs = discover_videos([source], output, recursive=True)
             self.assertEqual(len(jobs), 1)
-            self.assertEqual(jobs[0][1], output.resolve() / "300" / "session" / "recording")
+            self.assertEqual(jobs[0][1], output.resolve() / "300" / "session")
             with self.assertRaisesRegex(ValueError, "No videos"):
                 discover_videos([source], output)
 
@@ -36,6 +38,31 @@ class BatchTests(unittest.TestCase):
             (root / "same.mp4").touch()
             with self.assertRaisesRegex(ValueError, "Two videos"):
                 discover_videos([root], root / "exports")
+
+    def test_participant_layout_matches_for_root_folder_and_file_inputs(self):
+        """All GLARE input selections must export directly into exports/300."""
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value)
+            raw = root / "raw"
+            participant = raw / "300"
+            participant.mkdir(parents=True)
+            video = participant / "recording.avi"
+            video.touch()
+            output = root / "exports"
+            for inputs, recursive in (([raw], True), ([participant], False), ([video], False)):
+                jobs = discover_videos(inputs, output, recursive)
+                self.assertEqual(jobs[0][1], output.resolve() / "300")
+
+    def test_multiple_recordings_in_participant_are_not_overwritten(self):
+        """Flattening a participant bundle must fail before colliding writes."""
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value)
+            participant = root / "300"
+            participant.mkdir()
+            (participant / "one.avi").touch()
+            (participant / "two.avi").touch()
+            with self.assertRaisesRegex(ValueError, "Each participant/session"):
+                discover_videos([participant], root / "exports")
 
     def test_output_subtree_is_excluded(self):
         """Placing exports under a raw tree never reimports exported videos."""
@@ -69,6 +96,15 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(args.fraction_digits, "3")
         self.assertEqual(len(args.input), 2)
         self.assertEqual(args.max_frames, 30)
+
+    def test_cli_has_no_legacy_migration_mode(self):
+        """Removed migration flags fail clearly instead of altering old exports."""
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                build_parser().parse_args([
+                    "--input", "a.avi", "--output-folder", "out", "--light-events-only"
+                ])
+        self.assertEqual(error.exception.code, 2)
 
 
 if __name__ == "__main__":

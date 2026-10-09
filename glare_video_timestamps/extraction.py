@@ -329,8 +329,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
                   model_dir=None, max_frames=None, test_duration_seconds=None,
                   overwrite=False, require_released_checkout=False, progress=True,
                   progress_step=300, recognizer_provider=None, provenance=None,
-                  lamp_roi=DEFAULT_LAMP_ROI, lamp_config=LightConfig(),
-                  light_events_only=False):
+                  lamp_roi=DEFAULT_LAMP_ROI, lamp_config=LightConfig()):
     """Export one row per decoded frame and return the provenance manifest.
 
     Full exports hash the raw video. Bounded tests identify it by filename,
@@ -353,14 +352,6 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
     provenance = provenance if provenance is not None else get_provenance()
     if require_released_checkout:
         require_release(provenance)
-    if light_events_only:
-        if lamp_roi is None or max_frames is not None or test_duration_seconds is not None:
-            raise ValueError("Light-events-only requires a lamp ROI and uses the existing export's frame count, not a new frame limit")
-        from .augmentation import augment_light_events
-        return augment_light_events(input_video, output, lamp_roi=lamp_roi,
-                                    lamp_config=lamp_config, provenance=provenance,
-                                    progress=progress, progress_step=progress_step,
-                                    overwrite=overwrite)
     runtime = runtime_metadata()
     stat = input_video.stat()
     is_test = max_frames is not None or test_duration_seconds is not None

@@ -82,11 +82,12 @@ overlay; inspect QC and adjust the crop/scale as necessary.
 
 ## Output contract
 
-One file input creates:
+A GLARE participant input creates (whether selected as a recursive root, a
+numeric participant folder, or a video inside that folder):
 
 ```text
 exports/
-  video_stem/
+  300/
     frame_timestamps.csv
     light_transitions.csv
     qc.json
@@ -94,27 +95,85 @@ exports/
   batch_summary.json
 ```
 
-A recursive root preserves relative directories, for example
-`exports/300/01_data_video_recording_20250204T144824/`. Multiple videos for a
-participant remain separate bundles. A basename collision is rejected before
-extraction rather than overwriting another recording.
+A recursive root preserves relative parent directories, for example
+`exports/300/`, or `exports/300/session/` for a nested recording. It does not
+add the recording filename as another participant subfolder. A direct input
+folder named `300`, or a video inside it, also exports to `exports/300/`.
+Generic top-level videos outside numeric participant folders use
+`exports/video_stem/`. Each participant/session must contain one video;
+multiple recordings mapping to the same bundle are rejected before extraction.
 
-| CSV field | Meaning |
-|---|---|
-| `frame_index` | Zero-based decoded frame index; one row per frame. |
-| `timestamp` | Recognized observed clock/datetime, preserving decimal digits; blank if rejected. |
-| `timestamp_kind` | `clock` or `datetime`; blank for rejected rows. |
-| `fraction_digits` | Number of fractional digits observed (0 for whole seconds). |
-| `timestamp_precision_s` | Display quantum: `1`, `0.001`, etc. It is not an accuracy estimate. |
-| `clock_seconds` | Observed seconds since midnight, preserving the observed fractional digits. |
-| `confidence` | OCR model recognition score; not a calibrated timing-accuracy probability. |
-| `status` | `recognized`, `invalid_format`, `low_confidence`, `unexpected_precision` or `unexpected_format`. |
-| `sequence_warning` | Backward timestamp or natural midnight rollover; readings are never repaired. |
-| `raw_text`, `normalized_text` | Original OCR result and auditable glyph/whitespace normalization. |
-| `lamp_red_mean`, `lamp_green_mean`, `lamp_blue_mean`, `lamp_gray_mean` | Unsmoothed source-ROI camera measurements (0–255 units). |
-| `light_state` | Camera-inferred `ON`, `OFF`, `UNKNOWN` for an unclassifiable steady source, or `DISABLED`. |
-| `lights_on`, `lights_off` | 1 only on the detected physical transition frame, otherwise 0; blank when detection is disabled. |
-| `light_cycle_id` | Pairing ID during a detected light interval, including its offset frame; blank when unpaired/outside it. |
+### Every field in `frame_timestamps.csv` (schema 1.1.0)
+
+All 19 columns are listed individually below, in export order. There is one row
+per decoded frame, including rejected OCR readings, and no CSV index column.
+An empty cell means unavailable/not applicable, never zero by implication.
+
+| Field | Type / units | Meaning |
+| --- | --- | --- |
+| `frame_index` | Integer, zero-based | Original decoded frame index, in decoder order. |
+| `timestamp` | String | Accepted observed clock or datetime, with its displayed fractional digits preserved. Blank for rejected OCR. No timezone is inferred. |
+| `timestamp_kind` | String | `clock` or `datetime`; blank for rejected OCR. |
+| `fraction_digits` | Integer | Number of observed fractional digits, 0–6; zero for whole-second clocks, blank for rejected OCR. |
+| `timestamp_precision_s` | Decimal, seconds | Display quantum: `1`, `0.1`, `0.001`, etc. Blank for rejected OCR. Not an accuracy estimate. |
+| `clock_seconds` | Decimal, seconds | Observed seconds since midnight, including observed fractional digits. Does not include the date or unwrap midnight; blank for rejected OCR. |
+| `confidence` | Number, score | OCR recognition score, usually 0–1, retained even for rejected readings; blank if nonfinite. Not a calibrated timing-accuracy probability. |
+| `status` | String | `recognized`, `invalid_format`, `low_confidence`, `unexpected_precision`, or `unexpected_format`; definitions below. |
+| `sequence_warning` | String | Blank normally; `timestamp_moved_backwards` or `midnight_rollover` when an accepted reading decreases relative to the preceding accepted reading. No correction is made. |
+| `raw_text` | String | Original OCR text, including failed readings. CSV quoting preserves embedded separators. |
+| `normalized_text` | String | Auditable whitespace/glyph normalization of OCR text, even if rejected; not necessarily a valid timestamp. |
+| `lamp_red_mean` | Number, camera units 0–255 | Unsmoothed mean red value within the source ROI; blank when light detection is disabled. |
+| `lamp_green_mean` | Number, camera units 0–255 | Unsmoothed mean green value within the source ROI; blank when light detection is disabled. |
+| `lamp_blue_mean` | Number, camera units 0–255 | Unsmoothed mean blue value within the source ROI; blank when light detection is disabled. |
+| `lamp_gray_mean` | Number, camera units 0–255 | Mean OpenCV grayscale value within the source ROI; blank when light detection is disabled. Not lux or luminance. |
+| `light_state` | String | Inferred `ON`, `OFF`, `UNKNOWN` for an unclassifiable steady source in automatic mode, or `DISABLED`. |
+| `lights_on` | Integer flag | 1 on a confirmed onset frame only, 0 on other frames; blank when light detection is disabled. Not an interval label. |
+| `lights_off` | Integer flag | 1 on a confirmed offset frame only, 0 on other frames; blank when light detection is disabled. Not an interval label. |
+| `light_cycle_id` | Integer or blank | One-based detected onset-cycle ID, from its onset through its offset frame inclusive. Blank outside a detected cycle, for an unpaired initial offset, or when detection is disabled. Not a study trial number. |
+
+OCR status meanings:
+
+- `recognized`: parsed, meets the confidence threshold, and matches the
+  recording's selected format and precision.
+- `invalid_format`: normalized text does not parse as the requested supported
+  clock/datetime format, including invalid dates/times.
+- `low_confidence`: text parses, but its score is below the configured threshold
+  or nonfinite.
+- `unexpected_precision`: a high-confidence parsed reading has a different
+  fractional-digit count from the selected precision, or no compatible precision
+  could be selected.
+- `unexpected_format`: a high-confidence parsed reading has the selected
+  precision but a different timestamp kind from the recording's selected kind.
+
+### Every field in `light_transitions.csv` (schema 1.1.0)
+
+All 16 columns are listed below, in export order. This CSV contains one row per
+confirmed physical edge. With detection disabled or no confirmed edges, it is
+still created with a header and no data rows. It has no trial/condition columns.
+
+| Field | Type / units | Meaning |
+| --- | --- | --- |
+| `transition_id` | Integer, one-based | Sequential event ID in video order; each on or off event has its own ID. |
+| `cycle_id` | Integer or blank | One-based onset-cycle ID shared by a detected onset and its subsequent offset. Blank for an initial offset without an observed onset. |
+| `transition` | String | `lights_on` or `lights_off`. |
+| `frame_index` | Integer, zero-based | Observed event frame, matching the per-frame CSV; confirmation does not shift the event to a later frame. |
+| `previous_frame_index` | Integer, zero-based | `frame_index - 1`: the frame immediately before the measured brightness step. |
+| `timestamp` | String | Exact accepted OCR timestamp from the event frame, or blank when OCR is rejected. Never copied from a neighbouring frame or interpolated. |
+| `timestamp_kind` | String | Same-frame `clock` or `datetime`; blank when OCR is rejected. |
+| `fraction_digits` | Integer | Same-frame observed fractional-digit count; blank when OCR is rejected. |
+| `timestamp_precision_s` | Decimal, seconds | Same-frame display quantum, not event-time accuracy; blank when OCR is rejected. |
+| `clock_seconds` | Decimal, seconds | Same-frame observed seconds since midnight, not unwrapped or date-inclusive; blank when OCR is rejected. |
+| `ocr_confidence` | Number, score | Same-frame `confidence` from `frame_timestamps.csv`, including rejected OCR scores; blank if nonfinite. |
+| `timestamp_status` | String | Same-frame OCR `status`; uses the five status values defined above. |
+| `edge_channel` | String | Channel supplying the largest directional change divided by its threshold: `red`, `green`, `blue`, or `gray`, depending on settings. |
+| `edge_change` | Number, camera units | Signed one-frame change in the selected channel's ROI mean: current minus previous frame; positive for on, negative for off. |
+| `edge_threshold` | Number, camera units | Positive effective threshold for the selected channel: maximum of the configured minimum edge and noise multiplier × robust frame-difference noise. |
+| `quality_status` | String | `confirmed`, `unpaired_offset`, `confirmed_no_timestamp`, or `unpaired_offset_no_timestamp`. An unpaired offset has no observed onset; `_no_timestamp` means the event frame's OCR was rejected. The physical event is retained. |
+
+No duration is inferred in either CSV. Pair events by `cycle_id` downstream and
+respect timestamp precision when calculating durations. A flagged backward
+reading can still appear in the event CSV: check its corresponding per-frame
+`sequence_warning` and QC, because that warning is not an event CSV column.
 
 Example whole-second output:
 
@@ -138,6 +197,38 @@ precisely measured frame times. No unique timestamp is promised: repeated clock
 readings are expected in low-resolution displays.
 
 ## Visible light-source transitions
+
+### Visual example: adjacent frames and brightness edges
+
+![Lamp and original whole-second clock crops immediately before/after on and off transitions in three GLARE-W trials. No participant faces are shown.](docs/assets/transition_crops.png)
+
+The columns show the frame before onset, the detected onset frame, the frame
+before offset, and the detected offset frame. For participant 300, trial 1,
+the source turns on at frame 16132 displaying `15:00:15` and off at frame 17016
+displaying `15:00:51`. Adjacent frames can legitimately share the same
+whole-second clock reading; the extractor does not invent subsecond times.
+The larger lamp crops are for visual inspection, not the measurement ROI.
+
+![Unsmoothed mean lamp grayscale values around those GLARE-W transitions. Dashed lines mark the observed edge; horizontal positions are original frames relative to that edge, not nominal video seconds.](docs/assets/lamp_edge_profiles.png)
+
+These are the lamp/clock evidence panels from figures 2 and 3 of the
+GLARE-W light-duration report. Their grayscale traces illustrate the physical
+step-detection principle. They are **not** a newly run whole-cohort RGB export:
+the original audit used trial-local gray search windows and a fixed threshold;
+this extractor scans the recording with configurable RGB noise thresholds,
+persistence confirmation and state tracking, as described below. Cached trace
+replay checks are documented in [validation](docs/validation.md).
+
+For colour/one-primary recordings, the same idea operates on separate red,
+green and blue traces, so a dim red or blue step need not survive grayscale
+weighting. The figures above show real white-light data, not validation of every
+coloured stimulus. A colour switch while the source remains on is not exported
+as a separate on/off cycle.
+
+Figure source, reproduction details and original frame/trace evidence are
+documented in [the asset notes](docs/assets/README.md). The images are bundled
+in this repository, so the README does not depend on a mounted raw-data volume
+or a local `file://` report link.
 
 Detection is on by default with `--lamp-roi 970 0 100 70`, the top-centre
 source region used in the GLARE-W timing audit. Configure this region for other
@@ -191,27 +282,6 @@ Synthetic tests cover dim red/green/blue pulses; true colour-camera sensitivity
 still needs checking on the corresponding study's raw videos. This is not a
 calibrated light meter. The clock precision rule remains unchanged: **a
 whole-second clock yields whole-second event timestamps, never inferred ms**.
-
-### Add lights to already completed timestamp exports
-
-If you already extracted clocks with version 0.1.0, the expensive OCR need not
-be repeated. With the same input/output layout, run:
-
-```bash
-uv run --locked python extract_video_timestamps.py \
-  --input "/path/to/raw" --output-folder "/path/to/existing_exports" \
-  --recursive --light-events-only
-```
-
-This explicit mode re-decodes video pixels and replaces each verified bundle
-with light-enriched CSVs after successful staging. It preserves every original
-timestamp/OCR field verbatim and records the original timestamp extractor
-version, settings, model and CSV hash in `timestamp_origin`. It never loads OCR.
-It refuses altered exports or a different raw video. It uses the existing
-export's frame count, including bounded tests, and cannot be combined with a new
-`--max-frames`/duration limit. Unfinished timestamp extractions still need OCR;
-this mode operates only on completed bundles. Repeating identical augmentation
-reuses its verified outputs.
 
 ## QC, errors and reruns
 
@@ -279,7 +349,12 @@ uv run --locked python extract_video_timestamps.py \
 ```
 
 The guard refuses an untagged, dirty or unlocked checkout before loading OCR.
-The timestamp-only release is `v0.1.0`; version `0.2.0` adds source transitions.
+This repository uses `0.x.x` development versions until it is ready for its
+first stable `1.0.0` release, alongside the other extractors. Development tags
+identify reproducible snapshots, not a backward-compatibility promise. No
+migration of earlier development exports is supported; regenerate them when
+the schema or extraction settings change. No full GLARE-W extraction has yet
+been completed.
 Cite the repository's published release URL
 (and an archival DOI when available), plus the release and full commit listed
 in the manifest. `CITATION.cff` supplies software citation metadata; no public

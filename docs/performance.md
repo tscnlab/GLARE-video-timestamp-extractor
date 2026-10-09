@@ -26,5 +26,3 @@ not an appropriate runtime comparison for this every-frame export.
 Progress prints now provide measured frames/s and remaining per-video hours.
 They exclude one-off model loading/hash time before the decoding stage. The
 new light measurements share the decoding pass and add no recognition calls.
-`--light-events-only` can enrich existing completed clock exports using video
-decoding and lightweight source measurements alone.
