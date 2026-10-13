@@ -1,0 +1,18 @@
+BootStrap: docker
+From: ghcr.io/astral-sh/uv:python3.12-trixie
+
+%files
+    uv.lock /app/uv.lock
+    pyproject.toml /app/pyproject.toml
+
+%environment
+    export PYTHONUNBUFFERED=1
+    export UV_COMPILE_BYTECODE=1
+    export UV_LINK_MODE=copy
+    export UV_NO_DEV=1
+    export UV_TOOL_BIN_DIR=/usr/local/bin
+
+%post
+    apt-get update && apt-get install -y libgl-dev 
+    cd /app
+    uv sync --locked
