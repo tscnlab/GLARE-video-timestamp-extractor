@@ -92,10 +92,12 @@ class BatchTests(unittest.TestCase):
     def test_cli_explicit_precision_and_input_selection(self):
         """The CLI exposes observed precision rather than a target interpolation rate."""
         args = build_parser().parse_args(["--input", "a.avi", "b.mp4", "--output-folder", "out",
-                                          "--fraction-digits", "3", "--max-frames", "30"])
+                                          "--fraction-digits", "3", "--test-duration-frames", "30",
+                                          "--test-start-frame", "120"])
         self.assertEqual(args.fraction_digits, "3")
         self.assertEqual(len(args.input), 2)
-        self.assertEqual(args.max_frames, 30)
+        self.assertEqual(args.test_duration_frames, 30)
+        self.assertEqual(args.test_start_frame, 120)
 
     def test_cli_has_no_legacy_migration_mode(self):
         """Removed migration flags fail clearly instead of altering old exports."""

@@ -126,27 +126,30 @@ class LightExportTests(unittest.TestCase):
                     writer.write(frame)
             finally:
                 writer.release()
-            readings = [Result("10:33:28")] * 60
-            readings[15] = Result("bad OCR")
-            readings[40] = Result("10:33:29")
+            readings = [Result("10:33:28")] * 40
+            readings[5] = Result("bad OCR")
+            readings[30] = Result("10:33:29")
             output = root / "export"
             manifest = extract_video(video_path, output, lamp_roi=(20, 45, 30, 25),
                                      lamp_config=LightConfig(min_off_frames=2),
                                      recognizer_provider=lambda: Recognizer(readings),
-                                     provenance={"release_id": "test"}, progress=False)
+                                     provenance={"release_id": "test"}, progress=False,
+                                     test_duration_frames=40, test_start_frame=10)
             with (output / "frame_timestamps.csv").open() as handle:
                 rows = list(csv.DictReader(handle))
             with (output / "light_transitions.csv").open() as handle:
                 events = list(csv.DictReader(handle))
-            self.assertEqual(len(rows), 60)
+            self.assertEqual(len(rows), 40)
+            self.assertEqual([rows[0]["frame_index"], rows[-1]["frame_index"]], ["10", "49"])
             self.assertEqual([row["frame_index"] for row in events], ["15", "40"])
             self.assertEqual(events[0]["timestamp"], "")
             self.assertIn("no_timestamp", events[0]["quality_status"])
             self.assertEqual(events[1]["timestamp"], "10:33:29")
             self.assertEqual(events[1]["timestamp_precision_s"], "1")
-            self.assertEqual(rows[15]["lights_on"], "1")
-            self.assertEqual(rows[40]["lights_off"], "1")
-            self.assertEqual(rows[39]["light_state"], "ON")
+            by_frame = {row["frame_index"]: row for row in rows}
+            self.assertEqual(by_frame["15"]["lights_on"], "1")
+            self.assertEqual(by_frame["40"]["lights_off"], "1")
+            self.assertEqual(by_frame["39"]["light_state"], "ON")
             self.assertIn("light_transitions.csv", manifest["output_hashes"])
 
 

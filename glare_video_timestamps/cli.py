@@ -42,9 +42,10 @@ def build_parser():
     parser.add_argument("--lamp-dark-percentile", type=float, default=10.0, help="Percentile estimating dark-reference levels; assumes some dark frames.")
     parser.add_argument("--initial-light-state", choices=("auto", "on", "off"), default="auto")
     parser.add_argument("--lamp-edge-window-frames", type=int, default=8, help="Keep the strongest observed edge within this short local window; reduce for rapid colour/pulse sequences.")
-    limits = parser.add_mutually_exclusive_group()
-    limits.add_argument("--max-frames", type=int, help="Decode only this many initial frames per video (a bounded test).")
-    limits.add_argument("--test-duration-seconds", type=float, help="Bounded test: convert nominal AVI seconds to a frame limit; not a wall-clock limit.")
+    parser.add_argument("--test-start-frame", type=int, default=0,
+                        help="Zero-based source frame where a bounded test starts (default: 0).")
+    parser.add_argument("--test-duration-frames", type=int,
+                        help="Frames to analyze from the test start; default: all remaining frames.")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--require-release", action="store_true")
     parser.add_argument("--no-progress", action="store_true")
@@ -63,8 +64,8 @@ def main(arguments=None):
             roi=tuple(args.roi), scale=args.scale, batch_size=args.batch_size,
             min_confidence=args.min_confidence, timestamp_format=args.timestamp_format,
             fraction_digits=digits, device=args.device, model_name=args.model_name,
-            model_dir=args.model_dir, max_frames=args.max_frames,
-            test_duration_seconds=args.test_duration_seconds,
+            model_dir=args.model_dir, test_start_frame=args.test_start_frame,
+            test_duration_frames=args.test_duration_frames,
             overwrite=args.overwrite, require_released_checkout=args.require_release,
             progress=not args.no_progress, progress_step=args.progress_step,
             lamp_roi=None if args.no_light_detection else tuple(args.lamp_roi),

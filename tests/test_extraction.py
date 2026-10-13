@@ -148,11 +148,25 @@ class ExportTests(unittest.TestCase):
 
     def test_bounded_test_is_explicit_and_can_clip_to_source_end(self):
         """Short tests declare their scope and retain the actual decoded count."""
-        rows, _, manifest = self.export([Result("14:49:31")] * 2, max_frames=2)
+        rows, _, manifest = self.export(
+            [Result("14:49:31")] * 2,
+            test_duration_frames=2,
+        )
         self.assertEqual(len(rows), 2)
         self.assertEqual(manifest["extraction_scope"], "bounded_test")
         self.assertIsNone(manifest["input_video_identity"]["sha256"])
-        self.assertEqual(manifest["extraction_config"]["max_frames"], 2)
+        self.assertEqual(manifest["extraction_config"]["test_duration_frames"], 2)
+
+    def test_bounded_test_can_start_at_an_absolute_source_frame(self):
+        """A selected segment retains its original zero-based frame indices."""
+        rows, _, manifest = self.export(
+            [Result("14:49:31"), Result("14:49:32")],
+            test_start_frame=2,
+        )
+        self.assertEqual([row["frame_index"] for row in rows], ["2", "3"])
+        self.assertEqual(manifest["extraction_config"]["test_start_frame"], 2)
+
+        self.assertIsNone(manifest["extraction_config"]["test_duration_frames"])
 
     def test_roi_validation_precedes_model_loading(self):
         """Incompatible image geometry yields an actionable error before inference."""

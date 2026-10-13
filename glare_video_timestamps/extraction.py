@@ -48,19 +48,16 @@ def model_identity(recognizer):
 
 
 def video_metadata(video):
-    """Read decoder metadata, explicitly naming the container's nominal time base."""
+    """Read decoder frame-count and image-dimension metadata."""
     import cv2
-    fps = float(video.get(cv2.CAP_PROP_FPS))
-    fps = fps if math.isfinite(fps) and fps > 0 else None
     count = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
-    return {"nominal_fps": fps, "reported_frame_count": count if count > 0 else None,
+    return {"reported_frame_count": count if count > 0 else None,
             "frame_width": int(video.get(cv2.CAP_PROP_FRAME_WIDTH)),
-            "frame_height": int(video.get(cv2.CAP_PROP_FRAME_HEIGHT)),
-            "nominal_duration_s": count / fps if fps and count > 0 else None,
-            "timing_note": "Container FPS is never used to infer observed timestamps."}
+            "frame_height": int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))}
 
 
-def validate_options(roi, scale, batch_size, min_confidence, fraction_digits, max_frames, test_duration_seconds):
+def validate_options(roi, scale, batch_size, min_confidence, fraction_digits,
+                     test_start_frame, test_duration_frames):
     """Validate explicit parameters before touching output or loading OCR weights."""
     if len(roi) != 4 or any(not isinstance(value, int) for value in roi):
         raise ValueError("roi must contain four integers: x y width height")
@@ -73,19 +70,16 @@ def validate_options(roi, scale, batch_size, min_confidence, fraction_digits, ma
         raise ValueError("min_confidence must be within [0, 1]")
     if fraction_digits != "auto" and fraction_digits not in range(7):
         raise ValueError("fraction_digits must be auto or an integer from 0 to 6")
-    if max_frames is not None and max_frames < 1:
-        raise ValueError("max_frames must be positive")
-    if test_duration_seconds is not None and (
-        not math.isfinite(test_duration_seconds) or test_duration_seconds <= 0
-    ):
-        raise ValueError("test_duration_seconds must be finite and positive")
-    if max_frames is not None and test_duration_seconds is not None:
-        raise ValueError("Choose max_frames or test_duration_seconds, not both")
+    if not isinstance(test_start_frame, int) or test_start_frame < 0:
+        raise ValueError("test_start_frame must be a nonnegative integer")
+    if (test_duration_frames is not None and
+            (not isinstance(test_duration_frames, int) or test_duration_frames < 1)):
+        raise ValueError("test_duration_frames must be a positive integer")
 
 
 def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
                         min_confidence, timestamp_format, frame_limit, progress,
-                        progress_step, expected_frames, lamp_roi=None):
+                        progress_step, expected_frames, start_frame=0, lamp_roi=None):
     """Write one raw OCR observation per decoded frame using bounded batch memory.
 
     Returns decoded count and high-confidence format/precision counts. No frame
@@ -148,7 +142,7 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
             if crop.shape[:2] != (height, width):
                 raise ValueError(f"ROI {roi} exceeds decoded frame shape {frame.shape}")
             images.append(cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC))
-            indices.append(decoded)
+            indices.append(start_frame + decoded)
             lamp_rows.append(measure_lamp(frame, lamp_roi) if lamp_roi is not None else {})
             decoded += 1
             if len(images) == batch_size:
@@ -162,7 +156,8 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
     return decoded, counts
 
 
-def add_light_annotations(mapping, observations, output, transitions_output, lamp_config=None):
+def add_light_annotations(mapping, observations, output, transitions_output,
+                          lamp_config=None, frame_offset=0):
     """Attach physical frame events and their exact observed OCR readings.
 
     This pass reads already collected lamp measurements and timestamps only;
@@ -179,7 +174,15 @@ def add_light_annotations(mapping, observations, output, transitions_output, lam
         with observations.open(newline="", encoding="utf-8") as source:
             values = np.asarray([[float(row[name]) for name in MEASUREMENT_FIELDS]
                                  for row in csv.DictReader(source)])
-        states, events, light_qc = detect_light_transitions(values, lamp_config)
+        states, relative_events, light_qc = detect_light_transitions(values, lamp_config)
+        events = [
+            {
+                **event,
+                "frame_index": event["frame_index"] + frame_offset,
+                "previous_frame_index": event["previous_frame_index"] + frame_offset,
+            }
+            for event in relative_events
+        ]
     by_frame = {row["frame_index"]: row for row in events}
     enriched_events = []
     output_fields = [*CSV_FIELDS, *MEASUREMENT_FIELDS, "light_state", "lights_on", "lights_off", "light_cycle_id"]
@@ -190,6 +193,7 @@ def add_light_annotations(mapping, observations, output, transitions_output, lam
         for row in csv.DictReader(source):
             row = {key: row[key] for key in CSV_FIELDS}
             frame = int(row["frame_index"])
+            relative_frame = frame - frame_offset
             event = by_frame.get(frame)
             if event is not None:
                 active_cycle = event["cycle_id"]
@@ -199,9 +203,9 @@ def add_light_annotations(mapping, observations, output, transitions_output, lam
                 if not row["timestamp"]:
                     enriched["quality_status"] += "_no_timestamp"
                 enriched_events.append(enriched)
-            row.update({name: float(values[frame, index]) if values is not None else ""
+            row.update({name: float(values[relative_frame, index]) if values is not None else ""
                         for index, name in enumerate(MEASUREMENT_FIELDS)})
-            row.update({"light_state": str(states[frame]) if states is not None else "DISABLED",
+            row.update({"light_state": str(states[relative_frame]) if states is not None else "DISABLED",
                         "lights_on": int(event is not None and event["transition"] == "lights_on") if states is not None else "",
                         "lights_off": int(event is not None and event["transition"] == "lights_off") if states is not None else "",
                         "light_cycle_id": active_cycle if states is not None else ""})
@@ -326,7 +330,7 @@ def write_json(path, value):
 def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
                   batch_size=32, min_confidence=0.9, timestamp_format="auto",
                   fraction_digits="auto", device="cpu", model_name=DEFAULT_MODEL,
-                  model_dir=None, max_frames=None, test_duration_seconds=None,
+                  model_dir=None, test_start_frame=0, test_duration_frames=None,
                   overwrite=False, require_released_checkout=False, progress=True,
                   progress_step=300, recognizer_provider=None, provenance=None,
                   lamp_roi=DEFAULT_LAMP_ROI, lamp_config=LightConfig()):
@@ -343,9 +347,12 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
     output = Path(output_folder).resolve()
     if not input_video.is_file():
         raise FileNotFoundError(input_video)
-    validate_options(roi, scale, batch_size, min_confidence, fraction_digits, max_frames, test_duration_seconds)
+    validate_options(roi, scale, batch_size, min_confidence, fraction_digits,
+                     test_start_frame, test_duration_frames)
     if lamp_roi is not None:
-        validate_options(lamp_roi, scale, batch_size, min_confidence, fraction_digits, max_frames, test_duration_seconds)
+        validate_options(lamp_roi, scale, batch_size, min_confidence,
+                         fraction_digits, test_start_frame,
+                         test_duration_frames)
         lamp_config.validate()
     if timestamp_format not in {"auto", "clock", "datetime"} or progress_step < 1:
         raise ValueError("Invalid timestamp format or progress_step")
@@ -354,7 +361,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
         require_release(provenance)
     runtime = runtime_metadata()
     stat = input_video.stat()
-    is_test = max_frames is not None or test_duration_seconds is not None
+    is_test = test_start_frame != 0 or test_duration_frames is not None
     identity = {"filename": input_video.name, "size_bytes": stat.st_size,
                 "modified_time_ns": stat.st_mtime_ns,
                 "sha256": None if is_test else sha256_file(input_video),
@@ -369,7 +376,8 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
               "min_confidence": min_confidence, "timestamp_format": timestamp_format,
               "fraction_digits": fraction_digits, "device": device, "model_name": model_name,
               "custom_model_hashes": custom_model_hashes,
-              "max_frames": max_frames, "test_duration_seconds": test_duration_seconds,
+              "test_start_frame": test_start_frame,
+              "test_duration_frames": test_duration_frames,
               "extractor_release": provenance, "package_versions": runtime["packages"],
               "light_detection": {"enabled": lamp_roi is not None,
                                   "roi": list(lamp_roi) if lamp_roi is not None else None,
@@ -394,12 +402,26 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
             lamp_x, lamp_y, lamp_width, lamp_height = lamp_roi
             if lamp_x + lamp_width > metadata["frame_width"] or lamp_y + lamp_height > metadata["frame_height"]:
                 raise ValueError(f"Lamp ROI {lamp_roi} exceeds video dimensions. Configure --lamp-roi or --no-light-detection.")
-        limit = max_frames
-        if test_duration_seconds is not None:
-            if metadata["nominal_fps"] is None:
-                raise ValueError("Cannot use test-duration-seconds without nominal FPS; use --max-frames")
-            limit = math.ceil(test_duration_seconds * metadata["nominal_fps"])
-        expected = metadata["reported_frame_count"]
+        limit = test_duration_frames
+        reported_count = metadata["reported_frame_count"]
+        if reported_count is not None and test_start_frame >= reported_count:
+            raise ValueError(
+                f"test_start_frame {test_start_frame} is outside the "
+                f"{reported_count}-frame video"
+            )
+        if test_start_frame:
+            positioned = video.set(cv2.CAP_PROP_POS_FRAMES, test_start_frame)
+            actual_position = int(round(video.get(cv2.CAP_PROP_POS_FRAMES)))
+            if not positioned or actual_position != test_start_frame:
+                raise ValueError(
+                    f"Could not seek to source frame {test_start_frame}; "
+                    f"decoder reported frame {actual_position}"
+                )
+        expected = (
+            reported_count - test_start_frame
+            if reported_count is not None
+            else None
+        )
         if limit is not None:
             expected = min(limit, expected) if expected is not None else limit
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -411,7 +433,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
             batch_size=batch_size, min_confidence=min_confidence,
             timestamp_format=timestamp_format, frame_limit=limit,
             progress=progress, progress_step=progress_step, expected_frames=expected,
-            lamp_roi=lamp_roi,
+            start_frame=test_start_frame, lamp_roi=lamp_roi,
         )
         qc = finalize_mapping(staging / "observations.csv", staging / "timestamp_mapping.csv", counts,
                               timestamp_format=timestamp_format, fraction_digits=fraction_digits)
@@ -419,6 +441,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
             staging / "timestamp_mapping.csv", staging / "observations.csv",
             staging / "frame_timestamps.csv", staging / "light_transitions.csv",
             lamp_config if lamp_roi is not None else None,
+            frame_offset=test_start_frame,
         )
         qc["reported_frame_count_matches"] = (decoded == expected) if expected is not None else None
         write_json(staging / "qc.json", qc)

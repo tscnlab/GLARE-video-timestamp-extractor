@@ -314,13 +314,15 @@ processes writing the same output bundle concurrently.
 
 ```bash
 uv run --locked python extract_video_timestamps.py \
-  --input "/path/to/video.avi" --output-folder exports/test --max-frames 60
+  --input "/path/to/video.avi" --output-folder exports/test \
+  --test-start-frame 1200 --test-duration-frames 60
 ```
 
-`--test-duration-seconds 5` is also available. It bounds the initial number of
-frames using **nominal container FPS**, not burned-clock wall time; for damaged
-or differently timed videos, `--max-frames` is clearer. Both modes are explicitly
-marked `bounded_test` in the manifest and never mistaken for full extractions.
+`--test-start-frame` is a zero-based source-video frame and defaults to zero;
+`--test-duration-frames` is the number of frames to analyze and defaults to all
+remaining frames. Setting either option to a non-default value marks the export
+as `bounded_test`. Exported frame indices remain absolute source indices. No
+video duration is inferred from container FPS.
 Full runs SHA-256 hash the original video; bounded tests use filename, size and
 mtime to avoid reading a multi-gigabyte file solely to hash a tiny test.
 
