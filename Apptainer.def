@@ -4,6 +4,7 @@ From: ghcr.io/astral-sh/uv:python3.12-trixie
 %files
     uv.lock /app/uv.lock
     pyproject.toml /app/pyproject.toml
+    install_models.py /app/install_models.py
 
 %environment
     export PYTHONUNBUFFERED=1
@@ -11,8 +12,10 @@ From: ghcr.io/astral-sh/uv:python3.12-trixie
     export UV_LINK_MODE=copy
     export UV_NO_DEV=1
     export UV_TOOL_BIN_DIR=/usr/local/bin
+    export PADDLE_PDX_CACHE_HOME=/opt/paddlex
 
 %post
-    apt-get update && apt-get install -y libgl-dev 
+    apt-get update && apt-get install -y libgl-dev
     cd /app
     uv sync --locked
+    PADDLE_PDX_CACHE_HOME=/opt/paddlex .venv/bin/python install_models.py

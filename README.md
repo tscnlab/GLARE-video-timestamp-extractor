@@ -25,6 +25,10 @@ later runs reuse the local model cache. The package has no Py-Feat, PyTorch,
 DeepLabCut or Pylids dependency. No separate FFmpeg executable is required:
 OpenCV decodes the videos.
 
+The Apptainer build runs `install_models.py` and stores the default recognition
+model in `/opt/paddlex`. The image sets `PADDLE_PDX_CACHE_HOME` to that location,
+so the extractor can use the bundled model without downloading it at runtime.
+
 ## Extract one video or a folder
 
 ```bash
