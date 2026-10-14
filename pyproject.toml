@@ -25,4 +25,4 @@ include = ["glare_video_timestamps*"]
 py-modules = ["extract_video_timestamps"]
 
 [tool.uv]
-required-version = ">=0.12.20,<=0.13"
+required-version = ">=0.12.20,<0.13"
