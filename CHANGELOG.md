@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Raise the shared API/CLI minimum lamp edge from 2 to 5 camera units to reject
+  the participant-300 dark-adaptation false cycle. All 60 real stimulus edges
+  remain at their original frames in the saved whole-video measurements.
+- Keep lower thresholds configurable for dim primaries and add regression
+  coverage for persistent dark brightness changes and CLI/API defaults.
+
 ## 0.2.0 — 2026-10-08
 
 - Per-frame physical light state/on/off flags and a dedicated transitions CSV.

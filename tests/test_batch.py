@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from glare_video_timestamps.batch import discover_videos, extract_inputs
 from glare_video_timestamps.cli import build_parser
+from glare_video_timestamps.light import LightConfig
 
 
 class BatchTests(unittest.TestCase):
@@ -107,6 +108,15 @@ class BatchTests(unittest.TestCase):
                     "--input", "a.avi", "--output-folder", "out", "--light-events-only"
                 ])
         self.assertEqual(error.exception.code, 2)
+
+    def test_cli_lamp_sensitivity_matches_api_and_accepts_override(self):
+        """CLI and API share the safer default while retaining explicit sensitivity."""
+        arguments = ["--input", "a.avi", "--output-folder", "out"]
+        defaults = build_parser().parse_args(arguments)
+        self.assertEqual(defaults.lamp_min_edge, 5)
+        self.assertEqual(defaults.lamp_min_edge, LightConfig().min_edge)
+        sensitive = build_parser().parse_args(arguments + ["--lamp-min-edge", "2"])
+        self.assertEqual(sensitive.lamp_min_edge, 2)
 
 
 if __name__ == "__main__":

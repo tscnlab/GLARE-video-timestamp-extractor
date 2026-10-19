@@ -12,6 +12,10 @@ import numpy as np
 
 
 DEFAULT_LAMP_ROI = (970, 0, 100, 70)
+# Participant-300 QC found persistent dark-adaptation edges near 2.5 units.
+# Five rejects that event without shifting any of its 60 true stimulus edges;
+# especially dim recordings can still opt into a lower minimum explicitly.
+DEFAULT_MIN_EDGE = 5.0
 MEASUREMENT_FIELDS = ["lamp_red_mean", "lamp_green_mean", "lamp_blue_mean", "lamp_gray_mean"]
 EVENT_FIELDS = ["transition_id", "cycle_id", "transition", "frame_index", "previous_frame_index",
                 "timestamp", "timestamp_kind", "fraction_digits", "timestamp_precision_s",
@@ -24,7 +28,7 @@ class LightConfig:
     """Explicit camera-edge parameters; all windows are counts of actual frames."""
 
     channel: str = "rgb"
-    min_edge: float = 2.0
+    min_edge: float = DEFAULT_MIN_EDGE
     noise_multiplier: float = 8.0
     confirmation_frames: int = 3
     min_off_frames: int = 30

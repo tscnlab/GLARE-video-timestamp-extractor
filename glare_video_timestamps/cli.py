@@ -8,7 +8,7 @@ from pathlib import Path
 from . import __version__
 from .batch import extract_inputs
 from .extraction import DEFAULT_MODEL, DEFAULT_ROI
-from .light import DEFAULT_LAMP_ROI, LightConfig
+from .light import DEFAULT_LAMP_ROI, DEFAULT_MIN_EDGE, LightConfig
 
 
 def build_parser():
@@ -35,7 +35,8 @@ def build_parser():
     parser.add_argument("--no-light-detection", action="store_true", help="Export timestamps only; useful when the source is not visible.")
     parser.add_argument("--lamp-channel", choices=("rgb", "red", "green", "blue", "gray"), default="rgb",
                         help="RGB tests channels separately to detect dim single-primary transitions.")
-    parser.add_argument("--lamp-min-edge", type=float, default=2.0, help="Minimum mean-channel edge in camera units (0–255).")
+    parser.add_argument("--lamp-min-edge", type=float, default=DEFAULT_MIN_EDGE,
+                        help="Minimum mean-channel edge in camera units (0–255; default: 5). Lower explicitly for especially dim signals.")
     parser.add_argument("--lamp-noise-multiplier", type=float, default=8.0, help="Channel threshold also exceeds this multiple of robust difference noise.")
     parser.add_argument("--lamp-confirmation-frames", type=int, default=3, help="Neighbouring frames used to confirm persistence; event stays on the original edge frame.")
     parser.add_argument("--lamp-min-off-frames", type=int, default=30, help="Post-offset guard against camera exposure recovery. Reduce for rapid pulses.")

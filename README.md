@@ -257,12 +257,18 @@ pair. No condition labels, stimulus duration or white-only brightness threshold
 are assumed.
 
 Sensitivity is explicit: the channel threshold is the greater of
-`--lamp-min-edge` (default 2 mean camera units) and `--lamp-noise-multiplier`
+`--lamp-min-edge` (default 5 mean camera units) and `--lamp-noise-multiplier`
 (default 8) times robust frame-difference noise. Three neighbouring frames
 confirm persistence. The strongest observed edge within an eight-frame window
 is retained, preventing a small ramp precursor from borrowing confirmation
 from the later large edge. A 30-frame post-off guard suppresses camera exposure
 recovery. These are frame counts, not times inferred from nominal FPS.
+
+The five-unit default rejects the small persistent brightness event observed
+during participant 300's GLARE-W dark adaptation. Rechecking that full saved
+lamp trace retains all 30 illuminated stimulus pairs at exactly their original
+60 transition frames. The detector does not assume an experiment start time or
+exclude a fixed initial duration; it still needs visual QC for other recordings.
 
 For especially dim primaries, inspect the raw lamp traces and lower the minimum
 edge if necessary:

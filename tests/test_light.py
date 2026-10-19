@@ -35,16 +35,39 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(qc["on_count"], 1)
 
     def test_dim_single_primary_edges_work_for_each_colour(self):
-        """A small blue/red step must not disappear under luminance weighting."""
+        """An explicit lower minimum keeps dim primaries above channel thresholds."""
         for channel in range(3):
             levels = np.full((80, 3), 20.)
             levels[20:50, channel] += 3
-            _, events, _ = detect_light_transitions(lamp_array(levels))
+            _, events, _ = detect_light_transitions(
+                lamp_array(levels), LightConfig(min_edge=2)
+            )
             self.assertEqual([row["frame_index"] for row in events], [20, 50])
         _, gray_events, _ = detect_light_transitions(
-            lamp_array(levels), LightConfig(channel="gray")
+            lamp_array(levels), LightConfig(channel="gray", min_edge=2)
         )
         self.assertEqual(gray_events, [])
+
+    def test_dark_adaptation_brightness_event_is_ignored_by_default(self):
+        """Persistent small steps must not add a cycle before clear stimulus edges."""
+        levels = np.full((180, 3), 35.)
+        # Match the observed false event's gradual rise/fall: its individual
+        # steps exceed the old two-unit minimum despite being camera drift.
+        levels[20:23] = np.array([37.296, 39.592, 41.888])[:, None]
+        levels[23:60] = 43
+        levels[60:63] = np.array([40.505, 38.010, 35.515])[:, None]
+        levels[100:140] = 165
+        measurements = lamp_array(levels)
+        states, events, qc = detect_light_transitions(measurements)
+        self.assertEqual([row["frame_index"] for row in events], [100, 140])
+        self.assertTrue(np.all(states[:100] == "OFF"))
+        self.assertEqual(qc["on_count"], 1)
+        self.assertEqual(qc["off_count"], 1)
+        # Confirm this fixture reproduces the failure at the former setting.
+        _, _, sensitive_qc = detect_light_transitions(
+            measurements, LightConfig(min_edge=2)
+        )
+        self.assertEqual(sensitive_qc["on_count"], 2)
 
     def test_small_precursor_cannot_borrow_confirmation_from_main_edge(self):
         """Offset must stay on the large dark step, not a preceding ramp fluctuation."""
@@ -68,9 +91,10 @@ class DetectionTests(unittest.TestCase):
     def test_colour_change_while_emitting_is_not_an_off_on_cycle(self):
         """Red→green→blue continuously lit switches preserve one light cycle."""
         levels = np.full((120, 3), 20.)
-        levels[20:45, 0] += 5
-        levels[45:70, 1] += 5
-        levels[70:95, 2] += 5
+        # Keep every primary clearly above the default sensitivity minimum.
+        levels[20:45, 0] += 10
+        levels[45:70, 1] += 10
+        levels[70:95, 2] += 10
         _, events, _ = detect_light_transitions(lamp_array(levels))
         self.assertEqual([row["frame_index"] for row in events], [20, 95])
 
