@@ -14,7 +14,8 @@ time srun apptainer exec \
     GLARE-video-timestamp-extractor.sif \
     /app/.venv/bin/python /workspace/extract_video_timestamps.py \
     --input /data/300 \
-    --output-folder /workspace/exports/test-300-whole-video \
-    --recursive
+    --output-folder /workspace/exports/test-300-first-1000-frames \
+    --recursive \
+    --test-duration-frames 1000
 
 exit 0
