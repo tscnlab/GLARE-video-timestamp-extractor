@@ -175,6 +175,9 @@ class LightExportTests(unittest.TestCase):
             self.assertEqual(by_frame["40"]["lights_off"], "1")
             self.assertEqual(by_frame["39"]["light_state"], "ON")
             self.assertIn("light_transitions.csv", manifest["output_hashes"])
+            stages = manifest["performance"]["stage_wall_seconds"]
+            for stage in ("lamp_measurement_loading", "lamp_detection", "final_csv_writing"):
+                self.assertGreater(stages[stage], 0)
 
 
 if __name__ == "__main__":

@@ -334,6 +334,22 @@ mtime to avoid reading a multi-gigabyte file solely to hash a tiny test.
 
 ## Runtime
 
+CPU inference can be configured explicitly with `--cpu-threads` (default 10)
+and `--mkldnn` / `--no-mkldnn` (default off). Use `benchmark_cpu.py` for
+sequential, fresh-process thread/batch/MKL-DNN screens with correctness checks;
+see the [CPU tuning guide](docs/cpu-benchmark.md). No parallel extraction
+workers or GPU dependencies are added by this benchmark.
+
+Each fresh export records stage timings, first/subsequent OCR-batch timings,
+CPU/thread/allocation metadata and process peak memory in `manifest.json`.
+`batch_summary.json` reports complete per-video processing time and throughput;
+cached exports are explicitly excluded from throughput measurements. No
+timestamp or light-detection settings are changed by profiling. For the first
+1,000-frame HPC baseline, run `sbatch run.sh` and inspect
+`exports/benchmark-300-first-1000-frames/`.
+See the [measurement guide](docs/performance.md) for timing boundaries,
+CPU/memory interpretation and repeatable comparisons.
+
 The current CPU recognizer OCRs every frame. A warm-model benchmark on the
 development Mac processed 96 actual clock crops in 10.36 s (~9.3 frames/s).
 The saved GLARE-W inventory contains 2,074,610 frames across 24 videos: about

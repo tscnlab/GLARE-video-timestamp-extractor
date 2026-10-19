@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from glare_video_timestamps.batch import discover_videos, extract_inputs
-from glare_video_timestamps.cli import build_parser
+from glare_video_timestamps.cli import build_parser, main
 from glare_video_timestamps.light import LightConfig
 
 
@@ -89,6 +89,22 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(len(result["exports"]), 1)
             self.assertEqual(len(result["errors"]), 1)
             self.assertTrue((root / "exports" / "batch_summary.json").is_file())
+            self.assertGreaterEqual(result["exports"][0]["wall_seconds"], 0)
+            self.assertGreater(result["exports"][0]["frames_per_second"], 0)
+            self.assertEqual(result["performance"]["fresh_frame_count"], 3)
+
+    def test_reused_export_is_not_an_extraction_benchmark(self):
+        """Cached frame counts must not inflate fresh extraction throughput."""
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value)
+            (root / "a.avi").touch()
+            with patch("glare_video_timestamps.batch.extract_video", return_value={
+                "decoded_frame_count": 1000, "reused": True
+            }):
+                result = extract_inputs([root], root / "exports", provenance={"release_id": "test"})
+            self.assertIsNone(result["exports"][0]["frames_per_second"])
+            self.assertEqual(result["performance"]["fresh_frame_count"], 0)
+            self.assertEqual(result["performance"]["reused_export_count"], 1)
 
     def test_cli_explicit_precision_and_input_selection(self):
         """The CLI exposes observed precision rather than a target interpolation rate."""
@@ -117,6 +133,40 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(defaults.lamp_min_edge, LightConfig().min_edge)
         sensitive = build_parser().parse_args(arguments + ["--lamp-min-edge", "2"])
         self.assertEqual(sensitive.lamp_min_edge, 2)
+
+    def test_cli_cpu_controls_defaults_and_forwarding(self):
+        """CPU controls preserve defaults and reach the batch API explicitly."""
+        arguments = ["--input", "a.avi", "--output-folder", "out"]
+        defaults = build_parser().parse_args(arguments)
+        self.assertEqual(defaults.cpu_threads, 10)
+        self.assertFalse(defaults.enable_mkldnn)
+        self.assertFalse(build_parser().parse_args(arguments + ["--mkldnn", "--no-mkldnn"]).enable_mkldnn)
+        with patch("glare_video_timestamps.cli.extract_inputs", return_value={"errors": []}) as extract, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(arguments + ["--cpu-threads", "4", "--mkldnn"]), 0)
+        self.assertEqual(extract.call_args.kwargs["cpu_threads"], 4)
+        self.assertTrue(extract.call_args.kwargs["enable_mkldnn"])
+
+    def test_shared_model_receives_cpu_settings_once(self):
+        """Batch reuse does not lose settings or create one model per video."""
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value)
+            (root / "a.avi").touch()
+            (root / "b.avi").touch()
+
+            def fake_extract(video, destination, **options):
+                """Exercise the lazy shared provider without running neural OCR."""
+                options["recognizer_provider"]()
+                return {"decoded_frame_count": 3, "reused": False}
+
+            with patch("glare_video_timestamps.batch.create_recognizer") as factory, \
+                    patch("glare_video_timestamps.batch.extract_video", side_effect=fake_extract):
+                result = extract_inputs([root], root / "exports", cpu_threads=2,
+                                        enable_mkldnn=True, provenance={"release_id": "test"})
+            factory.assert_called_once()
+            self.assertEqual(factory.call_args.kwargs, {"cpu_threads": 2, "enable_mkldnn": True})
+            self.assertFalse(result["exports"][0]["model_already_loaded"])
+            self.assertTrue(result["exports"][1]["model_already_loaded"])
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from .performance import resource_metadata
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -97,14 +98,14 @@ def require_release(provenance):
 def runtime_metadata():
     """Return relevant installed package and compute-environment versions."""
     versions = {}
-    for name in ("numpy", "opencv-contrib-python", "paddleocr", "paddlepaddle", "paddlex"):
+    for name in ("numpy", "opencv-contrib-python", "paddleocr", "paddlepaddle", "paddlepaddle-gpu", "paddlex"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
     return {"python": platform.python_version(), "system": platform.system(),
             "release": platform.release(), "machine": platform.machine(),
-            "packages": versions}
+            "packages": versions, "resources": resource_metadata()}
 
 
 def utc_now():

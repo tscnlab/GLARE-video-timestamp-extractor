@@ -2,15 +2,17 @@
 
 import csv
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
-from glare_video_timestamps.extraction import extract_video, matching_export
+from glare_video_timestamps.extraction import DEFAULT_CPU_THREADS, create_recognizer, extract_video, matching_export
 
 
 class Result:
@@ -122,11 +124,44 @@ class ExportTests(unittest.TestCase):
         reused = extract_video(self.video, self.output, progress=False,
                                recognizer_provider=provider, provenance=self.provenance, lamp_roi=None)
         self.assertTrue(reused["reused"])
+        self.assertEqual(reused["performance"], first["performance"])
         provider.assert_not_called()
         (self.output / "frame_timestamps.csv").write_text("altered")
         self.assertIsNone(matching_export(self.output, first["input_video_identity"], first["extraction_config"]))
         with self.assertRaises(FileExistsError):
             extract_video(self.video, self.output, progress=False, provenance=self.provenance)
+
+    def test_profile_times_lazy_predictions_and_preserves_output_hashes(self):
+        """Profiling consumes no extra OCR, counts partial batches, and changes no CSV/QC."""
+        readings = [Result("14:49:31")] * 4
+        _, _, baseline = self.export(readings, batch_size=3)
+        clock = [0.0]
+
+        class LazyRecognizer(Recognizer):
+            """Advance a deterministic clock only when prediction is consumed."""
+
+            def predict(self, images, batch_size):
+                """Simulate one second of OCR work per crop, without sleeping."""
+                clock[0] += len(images)
+                yield from super().predict(images, batch_size)
+
+        recognizer = LazyRecognizer(readings)
+        with patch("glare_video_timestamps.performance.time.perf_counter", side_effect=lambda: clock[0]):
+            result = extract_video(self.video, self.output, progress=False,
+                                   recognizer_provider=lambda: recognizer, provenance=self.provenance,
+                                   lamp_roi=None, batch_size=3, overwrite=True)
+        saved = json.loads((self.output / "manifest.json").read_text())
+        profile = result["performance"]
+        self.assertEqual(recognizer.offset, 4)
+        self.assertEqual(profile["stage_wall_seconds"]["ocr_inference"], 4)
+        self.assertEqual(profile["ocr_batches"]["first_batch"]["frame_count"], 3)
+        self.assertEqual(profile["ocr_batches"]["batch_count"], 2)
+        self.assertEqual(profile["ocr_batches"]["subsequent_frame_count"], 1)
+        self.assertEqual(profile["ocr_batches"]["subsequent_frames_per_second"], 1)
+        self.assertEqual(saved["performance"], profile)
+        self.assertEqual(result["output_hashes"], baseline["output_hashes"])
+        self.assertEqual(profile["stage_wall_seconds"]["lamp_detection"], 0)
+        self.assertNotIn("performance", result["extraction_config"])
 
     def test_failed_overwrite_preserves_previous_complete_bundle(self):
         """A decoding problem cannot replace a valid previously published CSV."""
@@ -156,6 +191,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(manifest["extraction_scope"], "bounded_test")
         self.assertIsNone(manifest["input_video_identity"]["sha256"])
         self.assertEqual(manifest["extraction_config"]["test_duration_frames"], 2)
+        self.assertEqual(manifest["performance"]["stage_wall_seconds"]["input_hashing"], 0)
 
     def test_bounded_test_can_start_at_an_absolute_source_frame(self):
         """A selected segment retains its original zero-based frame indices."""
@@ -175,6 +211,36 @@ class ExportTests(unittest.TestCase):
             extract_video(self.video, self.output, roi=(600, 2, 220, 36),
                           recognizer_provider=provider, provenance=self.provenance)
         provider.assert_not_called()
+
+    def test_cpu_options_are_validated_before_loading_or_writing(self):
+        """Invalid CPU settings cannot initialize OCR or create an output folder."""
+        for settings in ({"cpu_threads": 0}, {"cpu_threads": True},
+                         {"cpu_threads": 1.5}, {"enable_mkldnn": "false"}):
+            provider = Mock()
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                extract_video(self.video, self.output, recognizer_provider=provider, **settings)
+            provider.assert_not_called()
+            self.assertFalse(self.output.exists())
+
+    def test_cpu_options_are_recorded_and_prevent_wrong_cache_reuse(self):
+        """Changing thread count or acceleration requires a new bundle/overwrite."""
+        _, _, manifest = self.export([Result("14:49:31")] * 4, cpu_threads=2)
+        self.assertEqual(manifest["extraction_config"]["cpu_threads"], 2)
+        self.assertFalse(manifest["extraction_config"]["enable_mkldnn"])
+        for settings in ({"cpu_threads": 4}, {"cpu_threads": 2, "enable_mkldnn": True}):
+            with self.subTest(settings=settings), self.assertRaises(FileExistsError):
+                self.export([Result("14:49:31")] * 4, **settings)
+
+    def test_recognizer_receives_explicit_cpu_options_and_legacy_defaults(self):
+        """Both direct API settings and unchanged defaults reach PaddleOCR."""
+        factory = Mock()
+        with patch.dict(sys.modules, {"paddleocr": SimpleNamespace(TextRecognition=factory)}):
+            create_recognizer(cpu_threads=4, enable_mkldnn=True)
+            self.assertEqual(factory.call_args.kwargs["cpu_threads"], 4)
+            self.assertTrue(factory.call_args.kwargs["enable_mkldnn"])
+            create_recognizer()
+            self.assertEqual(factory.call_args.kwargs["cpu_threads"], DEFAULT_CPU_THREADS)
+            self.assertFalse(factory.call_args.kwargs["enable_mkldnn"])
 
 
 if __name__ == "__main__":

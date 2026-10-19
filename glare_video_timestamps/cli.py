@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import __version__
 from .batch import extract_inputs
-from .extraction import DEFAULT_MODEL, DEFAULT_ROI
+from .extraction import DEFAULT_CPU_THREADS, DEFAULT_MODEL, DEFAULT_ROI
 from .light import DEFAULT_LAMP_ROI, DEFAULT_MIN_EDGE, LightConfig
 
 
@@ -26,6 +26,10 @@ def build_parser():
                         help="Auto-detect display precision, or require the stated observed decimal digits. Never pads missing digits.")
     parser.add_argument("--scale", type=float, default=3.0)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--cpu-threads", type=int, default=DEFAULT_CPU_THREADS,
+                        help="Native CPU inference threads (default: 10); does not create Python workers.")
+    parser.add_argument("--mkldnn", action=argparse.BooleanOptionalAction, default=False, dest="enable_mkldnn",
+                        help="Request MKL-DNN acceleration if supported by the backend/platform (default: off).")
     parser.add_argument("--min-confidence", type=float, default=0.9)
     parser.add_argument("--device", default="cpu", help="Paddle execution device, e.g. cpu or gpu:0.")
     parser.add_argument("--model", default=DEFAULT_MODEL, dest="model_name")
@@ -63,6 +67,7 @@ def main(arguments=None):
         result = extract_inputs(
             args.input, args.output_folder, recursive=args.recursive,
             roi=tuple(args.roi), scale=args.scale, batch_size=args.batch_size,
+            cpu_threads=args.cpu_threads, enable_mkldnn=args.enable_mkldnn,
             min_confidence=args.min_confidence, timestamp_format=args.timestamp_format,
             fraction_digits=digits, device=args.device, model_name=args.model_name,
             model_dir=args.model_dir, test_start_frame=args.test_start_frame,
