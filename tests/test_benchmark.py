@@ -62,6 +62,44 @@ class BenchmarkTests(unittest.TestCase):
             run.assert_not_called()
             self.assertFalse(output.exists())
 
+    def test_unbound_mode_cannot_disable_an_explicit_affinity_guard(self):
+        """Contradictory placement policies fail instead of silently bypassing checks."""
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main(["--sweep", "threads", "--input", "unused.avi", "--output-folder", "unused",
+                  "--test-duration-frames", "512", "--unbound-screening", "--max-affinity-cpus", "10"])
+
+    def test_unbound_mode_records_wide_affinity_without_relaxing_correctness(self):
+        """A 128-CPU mask is allowed, but confidence and semantic differences still fail."""
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value)
+            video = root / "video.avi"
+            video.touch()
+            output = root / "output"
+            metrics = {"frames_per_second": 2, "extraction_wall_seconds": 2,
+                       "process_wall_seconds": 3, "mkldnn_effective": False}
+            with patch("os.sched_getaffinity", return_value=set(range(128)), create=True), \
+                    patch("glare_video_timestamps.benchmark.validate_affinity") as check_affinity, \
+                    patch("glare_video_timestamps.benchmark.run_trial", return_value=(root / "bundle", metrics)) as run, \
+                    patch("glare_video_timestamps.benchmark.verified_manifest"), \
+                    patch("glare_video_timestamps.benchmark.compare_bundles", side_effect=[
+                        {"status": "confidence_only"}, {"status": "different"}]) as compare, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = main(["--sweep", "mkldnn", "--cpu-threads", "8", "--input", str(video),
+                             "--output-folder", str(output), "--reference-folder", str(root / "ref"),
+                             "--test-duration-frames", "512", "--unbound-screening"])
+            report = json.loads((output / "benchmark_summary.json").read_text())
+            check_affinity.assert_not_called()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(compare.call_count, 2)
+            self.assertEqual(code, 1)
+            self.assertTrue(report["complete"])
+            self.assertEqual(report["cpu_placement_policy"], "unbound_screening")
+            self.assertIsNone(report["max_affinity_cpus"])
+            self.assertEqual(report["runtime"]["resources"]["allowed_logical_cpu_count"], 128)
+            self.assertEqual([item["comparison"]["status"] for item in report["trials"]],
+                             ["confidence_only", "different"])
+            self.assertFalse(report["all_trials_identical"])
+
     def test_existing_root_and_unbounded_inputs_are_rejected(self):
         """A benchmark cannot reuse exports, overwrite data, or start a full video accidentally."""
         with tempfile.TemporaryDirectory() as value, contextlib.redirect_stderr(io.StringIO()):

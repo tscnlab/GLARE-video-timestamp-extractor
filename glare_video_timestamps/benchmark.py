@@ -34,8 +34,11 @@ def build_parser():
     parser.add_argument("--reference-folder", type=Path, help="Optional compatible reference bundle; otherwise create a 10-thread/batch-32/MKL-DNN-off reference.")
     parser.add_argument("--inherit-thread-env", action="store_true",
                         help="Keep inherited native thread limits instead of aligning them with each trial's CPU thread count.")
-    parser.add_argument("--max-affinity-cpus", type=int,
-                        help="Require a verifiable affinity mask within this CPU budget before starting OCR (used by the Slurm script).")
+    placement = parser.add_mutually_exclusive_group()
+    placement.add_argument("--unbound-screening", action="store_true",
+                           help="Explicitly screen without requiring a restricted affinity mask; record inherited affinity and retain all correctness checks.")
+    placement.add_argument("--max-affinity-cpus", type=int,
+                           help="Require a verifiable affinity mask within this CPU budget before starting OCR (bound-mode Slurm jobs).")
     return parser
 
 
@@ -180,11 +183,16 @@ def main(arguments=None):
         parser.error(str(error))
     report = {"sweep": args.sweep, "seed": args.seed, "repeats": args.repeats, "schedule": schedule,
               "max_affinity_cpus": args.max_affinity_cpus,
+              "cpu_placement_policy": ("unbound_screening" if args.unbound_screening else
+                                       "affinity_checked" if args.max_affinity_cpus is not None else "inherited"),
               "native_thread_policy": "inherit" if args.inherit_thread_env else "match_cpu_threads",
               "source_video_file": jobs[0][0].name,
               "test_start_frame": options.test_start_frame, "test_duration_frames": options.test_duration_frames,
               "extractor_release": get_provenance(), "runtime": runtime_metadata(),
               "complete": False, "trials": []}
+    if args.unbound_screening:
+        print("CPU placement: unbound screening; no affinity limit enforced. "
+              "Inherited affinity is recorded; scientific comparisons remain strict.", flush=True)
     report_path = args.output_folder / "benchmark_summary.json"
     write_json(report_path, report)
     reference = args.reference_folder

@@ -103,13 +103,26 @@ Keep the same SIF and `ptmp` inputs throughout the main comparison. The small
 submission script requests one task and 10 CPUs explicitly, retains exclusive
 node allocation for this controlled experiment, and uses a job-specific output
 folder. It does not submit other jobs or start concurrent video processes.
-The job requests one hardware thread per core. Its `srun` step explicitly
-requests one task/10 CPUs, exact step resources and verbose thread binding; see
-the [Slurm resource/binding documentation](https://slurm.schedmd.com/srun.html).
-Binding depends on the site's Slurm configuration, so the Python runner also
-checks `--max-affinity-cpus 10` inside the container **before starting OCR**.
-It rejects an unrestricted 128-CPU mask or a mask too small for the reference.
-There is no Python fallback that guesses CPU IDs or silently changes binding.
+Nyx reports `TaskPlugin=(null)`: its Slurm allocation does not enforce CPU
+binding. The host and container probes both retained a 128-logical-CPU affinity
+mask, including after importing NumPy. This is not an Apptainer/OCR failure.
+
+The script therefore defaults to **explicit unbound screening**
+(`BENCHMARK_PLACEMENT=unbound`). It retains the one-task/10-CPU step request,
+exclusive node, one-at-a-time model processes and per-trial native thread
+settings. It does not request CPU binding or require a restricted affinity
+mask. The OS may place/migrate work within the inherited allowed CPU set.
+A 128-CPU mask is expected on Nyx and does not mean OCR uses all 128 CPUs.
+Actual process CPU consumption remains measured separately.
+
+`benchmark_summary.json` records `cpu_placement_policy: "unbound_screening"`
+and `max_affinity_cpus: null`; runtime metadata retains the actual affinity
+mask. The mode is also printed in the Slurm log. Placement is a declared policy,
+not a claim that inherited affinity was cleared: the benchmark does not change
+CPU affinity itself. The direct Python CLI accepts `--unbound-screening` to
+declare the same policy; without either placement option it records `inherited`.
+Correctness checks, confidence review, fresh-output requirements and thread
+settings are unchanged.
 
 ```bash
 DATA_ROOT=/ptmp/lbickerstaff/GLARE-W-data-raw-face-videos \
@@ -123,6 +136,29 @@ override its 15800/512 defaults. `CONTAINER_IMAGE` can override the SIF name.
 The existing container works with the bound updated source; no rebuild is
 required. On another cluster, adapt the partition/binds and allocation to local
 policy. Exclusive allocation still reserves a whole node, not just 10 CPUs.
+Unbound screening is intended for this exclusive-node experiment, not packing
+processes onto shared nodes. Run configurations within the same job/node and
+repeat finalists: uncontrolled placement adds uncertainty, especially for small
+timing differences. Do not interpret this as a pinned-core benchmark.
+
+### Optional checked binding on supported clusters
+
+Where the site's Slurm task-binding support is configured, opt in explicitly:
+
+```bash
+BENCHMARK_PLACEMENT=bound DATA_ROOT=/path/to/face-video-root \
+sbatch run_cpu_benchmark.sh --sweep threads
+```
+
+Bound mode requests one hardware thread per core and verbose thread binding in
+the `srun` step, and passes `--max-affinity-cpus 10` to check the inherited mask
+inside the container before OCR. It rejects masks wider than the budget or too
+small for the reference/candidates. The report labels this `affinity_checked`,
+not a guarantee of a particular physical-core topology. See the
+[Slurm resource/binding documentation](https://slurm.schedmd.com/srun.html).
+This mode is **not supported by the diagnosed Nyx configuration** and is not
+needed for the current screen. There is no automatic fallback if its guard
+fails. `--unbound-screening` and `--max-affinity-cpus` are mutually exclusive.
 
 ### Next run after job 1140426
 
@@ -137,13 +173,13 @@ sbatch run_cpu_benchmark.sh --sweep batch-size --cpu-threads 8
 ```
 
 This uses the same 15800/512 window and creates a **fresh reference** under the
-new binding/source settings. Do not pass job 1140426's reference to the updated
-code. The job's Slurm log should show its binding mask, and
-`runtime.resources.allowed_logical_cpu_count` in the new manifests should be 10,
-not 128. If the preflight rejects binding, send that log rather than rerunning
-with binding disabled; the cluster's task/affinity configuration may need
-attention. CPU placement has changed, so compare configurations within this new
-screen rather than attributing every difference from the old run to batch size.
+updated source. Do not pass job 1140426's reference to the updated code. The
+Slurm log and report should say **unbound screening**; an allowed CPU count of
+128 is not an error in this mode. It intentionally removes the unsupported
+binding requirement, rather than raising its limit to 128. Compare candidates
+within the new screen; source/startup and node differences can affect comparisons
+with the old run. Keep all scientific artifacts and confidence-difference
+diagnostics for review.
 
 Inspect the batch results before choosing the batch size for the MKL-DNN sweep;
 the `64` example above is not an automatic selection. Then repeat shortlisted
