@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from glare_video_timestamps import __version__
-from glare_video_timestamps.provenance import get_provenance, require_release
+from glare_video_timestamps.provenance import PROJECT_ROOT, get_provenance, require_release
 
 
 class ProvenanceTests(unittest.TestCase):
@@ -45,6 +45,35 @@ class ProvenanceTests(unittest.TestCase):
             self.assertEqual(identity["version"], __version__)
             self.assertIsNone(identity["git_commit"])
             self.assertFalse(identity["is_release"])
+
+    def test_growing_hpc_artifacts_do_not_change_provenance_but_new_code_does(self):
+        """The actual ignore rules prevent Slurm/SIF churn without hiding source changes."""
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            package = root / "glare_video_timestamps"
+            package.mkdir()
+            (package / "__init__.py").write_text(f'__version__ = "{__version__}"\n')
+            (root / ".gitignore").write_text((PROJECT_ROOT / ".gitignore").read_text())
+            (root / "uv.lock").write_text("test lock")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "test source"], check=True)
+            subprocess.run(["git", "-C", str(root), "tag", f"v{__version__}"], check=True)
+            initial = get_provenance(root)
+            for name in ("slurm-1140426.out", "slurm-1140426.err", "container.sif"):
+                artifact = root / name
+                artifact.write_text("initial generated content")
+                self.assertEqual(get_provenance(root), initial)
+                artifact.write_text("growing generated content\n" * 10)
+                self.assertEqual(get_provenance(root), initial)
+            require_release(get_provenance(root))
+            (package / "new_algorithm.py").write_text("# New untracked source must remain visible\n")
+            changed = get_provenance(root)
+            self.assertTrue(changed["working_tree_dirty"])
+            self.assertNotEqual(initial["source_fingerprint"], changed["source_fingerprint"])
+            with self.assertRaises(RuntimeError):
+                require_release(changed)
 
 
 if __name__ == "__main__":

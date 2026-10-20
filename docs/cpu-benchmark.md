@@ -46,11 +46,12 @@ runs first. There is no discarded warm-up prediction; first/subsequent batch
 timings remain separate as in step 1.
 
 Next, retain a promising thread count and screen **16, 32, 64, 128 frames per
-batch**. Here `2` is only an example, not a predicted winner:
+batch**. The first Nyx screen favoured carrying 8 threads forward; this remains
+a screening choice, not a validated production optimum:
 
 ```bash
 uv run --locked python benchmark_cpu.py \
-  --sweep batch-size --cpu-threads 2 \
+  --sweep batch-size --cpu-threads 8 \
   --input "/path/to/300" --recursive \
   --output-folder exports/cpu-batches-300-01 \
   --test-start-frame 15800 --test-duration-frames 512
@@ -60,7 +61,7 @@ Then compare **MKL-DNN off/on** at a promising thread/batch combination:
 
 ```bash
 uv run --locked python benchmark_cpu.py \
-  --sweep mkldnn --cpu-threads 2 --batch-size 64 \
+  --sweep mkldnn --cpu-threads 8 --batch-size 64 \
   --input "/path/to/300" --recursive \
   --output-folder exports/cpu-mkldnn-300-01 \
   --test-start-frame 15800 --test-duration-frames 512
@@ -81,6 +82,14 @@ a separate series with `--inherit-thread-env`; do not mix its measurements with
 the default policy. The regular extractor never changes these environment
 variables. Configured limits are not measurements of actual busy threads.
 
+Generated `slurm-*.out`, `slurm-*.err` and `*.sif` files are ignored by Git, like
+`exports/`. Otherwise a growing Slurm log in the repository can change the
+dirty-checkout fingerprint between trials even when source files are unchanged.
+The benchmark still checks full provenance: new/modified source remains visible
+and incompatible software is not accepted. Keep custom-named logs under
+`exports/` or explicitly ignore their generated paths too. Ignore rules do not
+untrack files that were previously committed.
+
 Add `--repeats 3` for repeated, shuffled candidate runs. A supplied
 `--reference-folder exports/cpu-threads-300-01/reference/exports/300` skips
 reference extraction, but its input, frame window, software provenance, model
@@ -94,19 +103,51 @@ Keep the same SIF and `ptmp` inputs throughout the main comparison. The small
 submission script requests one task and 10 CPUs explicitly, retains exclusive
 node allocation for this controlled experiment, and uses a job-specific output
 folder. It does not submit other jobs or start concurrent video processes.
+The job requests one hardware thread per core. Its `srun` step explicitly
+requests one task/10 CPUs, exact step resources and verbose thread binding; see
+the [Slurm resource/binding documentation](https://slurm.schedmd.com/srun.html).
+Binding depends on the site's Slurm configuration, so the Python runner also
+checks `--max-affinity-cpus 10` inside the container **before starting OCR**.
+It rejects an unrestricted 128-CPU mask or a mask too small for the reference.
+There is no Python fallback that guesses CPU IDs or silently changes binding.
 
 ```bash
 DATA_ROOT=/ptmp/lbickerstaff/GLARE-W-data-raw-face-videos \
 sbatch run_cpu_benchmark.sh --sweep threads
 ```
 
-Pass `--sweep batch-size --cpu-threads 2` or
-`--sweep mkldnn --cpu-threads 2 --batch-size 64` for later screens. Additional
+Pass `--sweep batch-size --cpu-threads 8` or
+`--sweep mkldnn --cpu-threads 8 --batch-size 64` for later screens. Additional
 extractor/benchmark arguments follow the script name; last-supplied frame bounds
 override its 15800/512 defaults. `CONTAINER_IMAGE` can override the SIF name.
 The existing container works with the bound updated source; no rebuild is
 required. On another cluster, adapt the partition/binds and allocation to local
 policy. Exclusive allocation still reserves a whole node, not just 10 CPUs.
+
+### Next run after job 1140426
+
+Update the checkout on Nyx, including `.gitignore`, before submitting. No
+container rebuild is required. Keep the previous results; there is no need to
+repeat the unrestricted thread sweep simply to recover its readings. The new
+batch-size sweep includes the original batch size 32 as its internal control:
+
+```bash
+DATA_ROOT=/ptmp/lbickerstaff/GLARE-W-data-raw-face-videos \
+sbatch run_cpu_benchmark.sh --sweep batch-size --cpu-threads 8
+```
+
+This uses the same 15800/512 window and creates a **fresh reference** under the
+new binding/source settings. Do not pass job 1140426's reference to the updated
+code. The job's Slurm log should show its binding mask, and
+`runtime.resources.allowed_logical_cpu_count` in the new manifests should be 10,
+not 128. If the preflight rejects binding, send that log rather than rerunning
+with binding disabled; the cluster's task/affinity configuration may need
+attention. CPU placement has changed, so compare configurations within this new
+screen rather than attributing every difference from the old run to batch size.
+
+Inspect the batch results before choosing the batch size for the MKL-DNN sweep;
+the `64` example above is not an automatic selection. Then repeat shortlisted
+settings on longer validation windows with three repetitions.
 
 ## Read the results and validate finalists
 
@@ -134,6 +175,10 @@ unsupported candidate is silently retried with different flags. A non-identical
 trial makes the runner exit nonzero **after retaining all results and finishing
 the remaining candidates**; a failed reference stops the sweep. Review the QC
 of the reference itself too: matching a poor reference is not proof of accuracy.
+Thus a Slurm `FAILED` state with all trials completed and `confidence_only`
+comparisons is a request for numerical review, not an OCR crash. This strict
+policy is unchanged: small confidence deltas are not automatically accepted or
+rounded away. Copy the complete new benchmark folder and Slurm log for review.
 
 Check `mkldnn_effective` / `ocr_backend_options.resolved_run_mode` before
 interpreting an off/on speed comparison. False means the resolved mode was not

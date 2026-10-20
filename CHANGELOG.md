@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Ignore generated Slurm logs and SIF images so their changing contents do not
+  invalidate source provenance during an otherwise unchanged benchmark.
+- Request explicit Slurm step CPU binding with one hardware thread per core,
+  and fail before OCR if the container's affinity exceeds the requested budget
+  or cannot support the reference/candidates. Record the extra binding metadata.
 - Expose validated CPU inference threads and MKL-DNN settings in the API/CLI
   and cache provenance, preserving defaults of 10 threads and MKL-DNN off.
 - Add staged, seeded CPU sweeps using fresh sequential Python processes,

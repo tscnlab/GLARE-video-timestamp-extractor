@@ -34,7 +34,30 @@ def build_parser():
     parser.add_argument("--reference-folder", type=Path, help="Optional compatible reference bundle; otherwise create a 10-thread/batch-32/MKL-DNN-off reference.")
     parser.add_argument("--inherit-thread-env", action="store_true",
                         help="Keep inherited native thread limits instead of aligning them with each trial's CPU thread count.")
+    parser.add_argument("--max-affinity-cpus", type=int,
+                        help="Require a verifiable affinity mask within this CPU budget before starting OCR (used by the Slurm script).")
     return parser
+
+
+def validate_affinity(max_cpus, required_threads):
+    """Check scheduler binding without setting or silently narrowing affinity.
+
+    Called only when an explicit CPU budget is supplied. Reject unsupported
+    platforms, unrestricted masks and budgets too small for the reference or
+    candidates, so a misconfigured allocation cannot produce misleading runs.
+    """
+    if max_cpus < 1:
+        raise ValueError("max-affinity-cpus must be positive")
+    try:
+        available = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError) as error:
+        raise ValueError("Cannot verify CPU affinity on this platform") from error
+    if available > max_cpus:
+        raise ValueError(f"CPU affinity permits {available} logical CPUs, expected at most {max_cpus}. "
+                         "Check Slurm CPU binding; no OCR was started.")
+    if available < required_threads:
+        raise ValueError(f"CPU affinity permits {available} logical CPUs, but the reference/candidates request "
+                         f"{required_threads} inference threads. Request a larger CPU budget.")
 
 
 def trial_plan(sweep, cpu_threads, batch_size, enable_mkldnn, repeats, seed):
@@ -135,8 +158,15 @@ def main(arguments=None):
         parser.error("Use --repeats >= 1, --device cpu, and no --overwrite")
     if options.test_duration_frames is None:
         parser.error("Set --test-duration-frames explicitly to bound screening cost")
+    schedule = trial_plan(args.sweep, options.cpu_threads, options.batch_size, options.enable_mkldnn,
+                          args.repeats, args.seed)
     try:
         validate_cpu_options(options.cpu_threads, options.enable_mkldnn)
+        if args.max_affinity_cpus is not None:
+            budgets = [item["settings"]["cpu_threads"] for item in schedule]
+            if args.reference_folder is None:
+                budgets.append(BASELINE["cpu_threads"])
+            validate_affinity(args.max_affinity_cpus, max(budgets))
         digits = options.fraction_digits if options.fraction_digits == "auto" else int(options.fraction_digits)
         validate_options(options.roi, options.scale, options.batch_size, options.min_confidence,
                          digits, options.test_start_frame, options.test_duration_frames)
@@ -148,9 +178,8 @@ def main(arguments=None):
         args.output_folder.mkdir(parents=True, exist_ok=False)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
-    schedule = trial_plan(args.sweep, options.cpu_threads, options.batch_size, options.enable_mkldnn,
-                          args.repeats, args.seed)
     report = {"sweep": args.sweep, "seed": args.seed, "repeats": args.repeats, "schedule": schedule,
+              "max_affinity_cpus": args.max_affinity_cpus,
               "native_thread_policy": "inherit" if args.inherit_thread_env else "match_cpu_threads",
               "source_video_file": jobs[0][0].name,
               "test_start_frame": options.test_start_frame, "test_duration_frames": options.test_duration_frames,

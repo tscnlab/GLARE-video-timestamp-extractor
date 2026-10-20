@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from glare_video_timestamps.benchmark import BASELINE, main, run_trial, trial_plan
+from glare_video_timestamps.benchmark import BASELINE, main, run_trial, trial_plan, validate_affinity
 from glare_video_timestamps.comparison import compare_bundles
 from glare_video_timestamps.extraction import extract_video, write_json
 from glare_video_timestamps.provenance import sha256_file
@@ -32,6 +32,35 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(sorted(item["settings"]["batch_size"] for item in batches), [16, 32, 64, 128])
         self.assertTrue(all(item["settings"]["cpu_threads"] == 2 for item in batches))
         self.assertEqual(len(trial_plan("mkldnn", 2, 64, False, 1, 0)), 2)
+
+    def test_affinity_preflight_rejects_unrestricted_or_insufficient_masks(self):
+        """Do not pretend that a requested Slurm CPU budget guarantees binding."""
+        with patch("os.sched_getaffinity", return_value=set(range(10)), create=True):
+            validate_affinity(10, 10)
+        with patch("os.sched_getaffinity", return_value=set(range(128)), create=True):
+            with self.assertRaisesRegex(ValueError, "expected at most 10"):
+                validate_affinity(10, 10)
+        with patch("os.sched_getaffinity", return_value={0, 1}, create=True):
+            with self.assertRaisesRegex(ValueError, "request 10 inference"):
+                validate_affinity(10, 10)
+        with patch("os.sched_getaffinity", side_effect=OSError("unsupported"), create=True):
+            with self.assertRaisesRegex(ValueError, "Cannot verify"):
+                validate_affinity(10, 10)
+        with self.assertRaisesRegex(ValueError, "must be positive"):
+            validate_affinity(0, 10)
+
+    def test_bad_binding_stops_before_creating_outputs_or_loading_ocr(self):
+        """The HPC guard fails fast rather than wasting a full sweep on the node."""
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value)
+            output = root / "output"
+            with patch("os.sched_getaffinity", return_value=set(range(128)), create=True), \
+                    patch("glare_video_timestamps.benchmark.run_trial") as run, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                main(["--sweep", "batch-size", "--cpu-threads", "8", "--input", str(root / "unused.avi"),
+                      "--output-folder", str(output), "--test-duration-frames", "512", "--max-affinity-cpus", "10"])
+            run.assert_not_called()
+            self.assertFalse(output.exists())
 
     def test_existing_root_and_unbounded_inputs_are_rejected(self):
         """A benchmark cannot reuse exports, overwrite data, or start a full video accidentally."""

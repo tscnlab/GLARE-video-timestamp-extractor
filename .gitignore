@@ -7,3 +7,8 @@ dist/
 build/
 *.egg-info/
 
+# Generated HPC artifacts must not change the source fingerprint as they grow.
+slurm-*.out
+slurm-*.err
+*.sif
+
