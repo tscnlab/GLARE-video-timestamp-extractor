@@ -78,6 +78,47 @@ class SubmissionTests(unittest.TestCase):
         self.assertIn("BENCHMARK_PLACEMENT must be", result.stderr)
         self.assertFalse(self.arguments_file.exists())
 
+    def test_full_validation_runs_two_unbounded_trials_and_preserves_review_exit(self):
+        """Exercise the embedded driver without launching Slurm, OCR or a container."""
+        stub = self.root / "srun"
+        stub.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\nfrom pathlib import Path\nfrom unittest.mock import patch\n"
+            f"sys.path.insert(0, {str(PROJECT_ROOT)!r})\n"
+            "root = Path(os.environ['DATA_ROOT'])\n"
+            "source = sys.stdin.read()\n"
+            "sys.argv = ['validation', str(root / os.environ['GLARE_TEST_CASE'])]\n"
+            "calls = []\n"
+            "def fake_trial(arguments, folder, settings, inherit):\n"
+            "    calls.append({'arguments': arguments, 'settings': settings, 'inherit': inherit})\n"
+            "    return folder / 'exports/300', {'extraction_wall_seconds': 1, 'mkldnn_effective': settings['enable_mkldnn']}\n"
+            "with patch('glare_video_timestamps.benchmark.run_trial', side_effect=fake_trial), "
+            "patch('glare_video_timestamps.comparison.compare_bundles', "
+            "return_value={'status': os.environ['GLARE_TEST_CASE']}):\n"
+            "    try:\n"
+            "        exec(compile(source, '<validation>', 'exec'))\n"
+            "    finally:\n"
+            "        Path(os.environ['GLARE_TEST_ARGUMENTS']).write_text(json.dumps(calls))\n")
+        for status, expected_code in (("identical", 0), ("confidence_only", 1)):
+            with self.subTest(status=status):
+                environment = {**self.environment, "GLARE_TEST_CASE": status}
+                result = subprocess.run(["bash", str(PROJECT_ROOT / "run_cpu_validation.sh")],
+                                        cwd=self.root, env=environment, capture_output=True,
+                                        text=True, check=False)
+                self.assertEqual(result.returncode, expected_code, result.stderr)
+                calls = json.loads(self.arguments_file.read_text())
+                self.assertEqual(len(calls), 2)
+                self.assertEqual([call['settings'] for call in calls], [
+                    {"cpu_threads": 10, "batch_size": 32, "enable_mkldnn": False},
+                    {"cpu_threads": 8, "batch_size": 128, "enable_mkldnn": True}])
+                for call in calls:
+                    self.assertEqual(call['arguments'], ["--input", "/data/300", "--recursive"])
+                    self.assertFalse(call['inherit'])
+                report = json.loads((self.root / status / "validation_summary.json").read_text())
+                self.assertTrue(report['complete'])
+                self.assertTrue(report['mkldnn_confirmed'])
+                self.assertEqual(report['comparison']['status'], status)
+
 
 if __name__ == "__main__":
     unittest.main()

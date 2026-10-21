@@ -185,6 +185,202 @@ Inspect the batch results before choosing the batch size for the MKL-DNN sweep;
 the `64` example above is not an automatic selection. Then repeat shortlisted
 settings on longer validation windows with three repetitions.
 
+### MKL-DNN validation: job 1141284 and the next tuning runs
+
+Job 1141284 compared MKL-DNN off/on at **8 threads, batch size 16**, with
+three repetitions of participant 300's frames **15800–19895** (4096 frames).
+The evidence is in `exports/benchmark-cpu-1141284/` and
+`exports/slurm-1141284.out`; these generated files are not versioned. Source
+was commit `6fc3e2dfa1b9`, with the same container/model and unbound exclusive-node
+policy throughout. Timings below are extraction wall time, including model
+loading, decoding, OCR and export work, not inference-only time.
+
+| Setting | Three extraction times (seconds) | Median frames/s | Peak RAM range (GiB) |
+| --- | --- | --- | --- |
+| MKL-DNN off | 896.61, 870.43, 875.28 | 4.68 | 0.81–0.83 |
+| MKL-DNN on | 122.23, 118.44, 118.01 | 34.58 | 1.06–1.15 |
+
+The median fell from **875.28 to 118.44 seconds**: **7.39× faster**, or 86.47%
+less wall time. The resolved backend was `mkldnn` in every enabled trial and
+`paddle` in every disabled trial. All six candidates completed without errors.
+
+The audit rehashed all three scientific artifacts in every bundle, reran
+`comparison.compare_bundles()` against the reference, checked contiguous frame
+indices, and compared artifact hashes between repetitions of the same setting:
+
+- Every run retained and recognized all 4096 frames; integrity and quality
+  passed, with no rejected frames or backwards timestamps.
+- All timestamp text, statuses, frame coverage, lamp measurements and event
+  fields other than confidence matched the reference. The observed transitions
+  were on at frame 16132 (`15:00:15`), off at 17016 (`15:00:51`), and on at
+  19667 (`15:02:41`). The final unclosed cycle is expected because this window
+  ends while the lamp is on; it is not an extraction failure.
+- Enabled trials differed from the reference in 2302 frame confidence scores,
+  by at most `0.000035881996154785156`; two event confidence scores differed
+  by at most `0.00000005960464477539063`. Minimum accepted confidence was
+  approximately 0.959, above the unchanged 0.9 threshold. No acceptance decision
+  changed. The mean-confidence QC field changed accordingly.
+- Within each setting, all three repetitions produced byte-identical frame CSV,
+  transition CSV and QC files. The final exit code 1 remains the intentional
+  confidence-review signal, not a crash. No comparison tolerance was relaxed.
+
+**Decision:** keep MKL-DNN enabled for further tuning on this Nyx CPU/container/
+model combination. The repeated benefit is decisive for this workload; it is
+not proof of identical behaviour on every participant or platform. Keep normal
+extractor defaults unchanged pending wider/full-video validation. In particular,
+do not assume a Mac build will activate the same backend.
+
+First revisit **1, 2, 4, 8 threads**, holding MKL-DNN on and batch size 16 fixed.
+From the repository directory on Nyx, set `DATA_ROOT` to the existing face-video
+root, then submit:
+
+```bash
+sbatch --export=ALL run_cpu_benchmark.sh \
+  --sweep threads --mkldnn --batch-size 16 \
+  --test-start-frame 15800 --test-duration-frames 4096 \
+  --repeats 3 --seed 0
+```
+
+`DATA_ROOT` must be exported before submission, for example
+`export DATA_ROOT=/path/to/face-video-root`. The existing runner already supports
+this sweep; no extraction or submission code change, dependency installation or
+container rebuild is needed. Keep the current unbound/exclusive policy and SIF.
+This creates a fresh 10-thread/batch-32/**MKL-DNN-off** correctness reference
+and 12 sequential **MKL-DNN-on** candidates. The reference is not a competitor
+in the enabled thread sweep. Do not reuse job 1141284's reference if software
+provenance changed, even if only documentation/tests changed. Do not edit the
+checkout while the job runs.
+
+Inspect this thread sweep before choosing a thread count; do not run the batch
+sweep at an assumed winner. Then set and export `CHOSEN_THREADS` to the selected
+count and run:
+
+```bash
+sbatch --export=ALL run_cpu_benchmark.sh \
+  --sweep batch-size --mkldnn --cpu-threads "${CHOSEN_THREADS:?Select the thread count first}" \
+  --test-start-frame 15800 --test-duration-frames 4096 \
+  --repeats 3 --seed 0
+```
+
+This screens batch sizes 16, 32, 64 and 128 under the selected enabled thread
+budget, with a fresh reference. Compare repeated end-to-end timings, confirmed
+backend, correctness, CPU use and peak memory; near-ties favour fewer resources.
+The two stages are not a full interaction grid or a guarantee of a global
+optimum. Retain the incumbent 8-thread/batch-16 result as a control, and revisit
+neighbouring thread counts only if the batch results suggest an interaction.
+Do not move to concurrent videos or within-video workers in these runs.
+
+### Enabled thread tuning: job 1141408 and the batch-size sweep
+
+Job 1141408 completed all 12 trials (three repetitions per thread count), with
+MKL-DNN enabled, batch size 16 and frames 15800–19895. Evidence is retained in
+`exports/benchmark-cpu-1141408/` and `exports/slurm-1141408.out`. The source was
+again clean commit `6fc3e2dfa1b9`; placement remained unbound on an exclusive
+node. Unlike job 1141284 on compute-27, this job ran on compute-22.
+
+| Threads | Median extraction seconds | Extraction range (seconds) | Median frames/s | Median busy CPU cores |
+| --- | --- | --- | --- | --- |
+| 1 | 701.93 | 701.79–702.11 | 5.84 | 1.01 |
+| 2 | 367.49 | 367.19–371.49 | 11.15 | 2.02 |
+| 4 | 203.70 | 203.47–205.20 | 20.11 | 4.01 |
+| 8 | 118.79 | 117.78–120.78 | 34.48 | 7.92 |
+
+The same hash-verification, CSV comparison and contiguous-frame audit described
+above passed for every trial: all 4096 frames were recognized, integrity/quality
+passed, MKL-DNN was confirmed active, and the three light transitions remained
+at frames 16132, 17016 and 19667. All 12 candidates' frame CSV, transition CSV
+and QC hashes were identical across both thread counts and repetitions. These
+also matched the enabled outputs of job 1141284. Against the fresh disabled
+reference, the differences were the same confidence-only changes documented
+above (2302 frame scores, maximum delta `0.000035881996154785156`, and two event
+scores). Exit code 1 is still the intentional review signal, not a failed trial.
+The window still ends with an expected unclosed light cycle. Peak process RAM
+across all candidates was approximately 0.98–1.13 GiB.
+
+**Decision:** carry **8 threads** into the enabled batch-size sweep. It was
+1.71× faster than four threads and 5.91× faster than one thread for this single
+video; its median was within 0.3% of job 1141284's enabled median on the other
+node. Eight is the fastest **tested** thread count, not a demonstrated global
+optimum: enabled counts above eight have not been screened. This is not a
+concurrent-video throughput comparison.
+
+With `DATA_ROOT` exported as above, run this next from the Nyx checkout:
+
+```bash
+sbatch --export=ALL run_cpu_benchmark.sh \
+  --sweep batch-size --mkldnn --cpu-threads 8 \
+  --test-start-frame 15800 --test-duration-frames 4096 \
+  --repeats 3 --seed 0
+```
+
+Keep the same SIF, input, frame window, thread-environment and placement policies.
+This creates a fresh disabled correctness reference and screens batch sizes
+**16, 32, 64 and 128**, three times each, with MKL-DNN on and eight threads.
+Batch 16 is the internal control. Inspect the new results before selecting a
+batch size; no extraction defaults, comparison tolerances or runtime code need
+to change for this step. No container rebuild is required.
+
+### Enabled batch tuning: job 1141747 and full-video validation
+
+Job 1141747 completed all 12 enabled trials on compute-2, with eight threads,
+three repetitions per batch size and the same 4096-frame window. Evidence is
+in `exports/benchmark-cpu-1141747/` and `exports/slurm-1141747.out`.
+
+| Batch size | Median extraction seconds | Extraction range (seconds) | Median frames/s | Peak RAM range (GiB) |
+| --- | --- | --- | --- | --- |
+| 16 | 118.77 | 117.87–118.86 | 34.49 | 1.03–1.13 |
+| 32 | 117.70 | 116.27–117.88 | 34.80 | 1.14–1.20 |
+| 64 | 117.09 | 117.03–119.19 | 34.98 | 1.35–1.36 |
+| 128 | 112.58 | 112.42–112.86 | 36.38 | 1.97–1.98 |
+
+The audit rehashed the artifacts, reran `compare_bundles()`, and checked every
+frame index and QC report. All 4096 frames were recognized, integrity/quality
+passed, MKL-DNN was confirmed active in every trial, and transitions stayed at
+16132, 17016 and 19667. All 12 candidate scientific bundles had identical CSV/QC
+hashes, also matching job 1141408's enabled outputs. Differences against the
+disabled reference were exactly the previously documented confidence-only
+changes; the nonzero exit still signals review rather than an extraction crash.
+
+**Decision:** carry **MKL-DNN on, eight threads, batch 128** into full-video
+validation for single-video speed on Nyx. Batch 128 reduced median wall time by
+5.21% versus batch 16; its slowest repetition was faster than the fastest
+repetition of every other batch size. This is a modest gain, not another large
+acceleration: it uses approximately 2 GiB per process instead of 1.0–1.1 GiB.
+Batch 16 remains a sensible lower-memory alternative for later portability or
+concurrent-video work. Do not change global defaults or claim a global optimum.
+
+Next validate the **entire participant-300 video**, including dark adaptation,
+all light conditions and partial final batches, against a fresh normal-default
+reference. The separate `run_cpu_validation.sh` leaves both existing run scripts
+unchanged. From the updated checkout on Nyx, export `DATA_ROOT` as above and run:
+
+```bash
+sbatch --export=ALL run_cpu_validation.sh
+```
+
+The script runs the normal extractor twice, sequentially in fresh processes:
+first 10 threads/batch 32/MKL-DNN off, then 8 threads/batch 128/MKL-DNN on. It
+uses the existing benchmark subprocess helper to align native thread limits,
+with the same exclusive unbound policy and container/storage provenance. There
+are **no test-frame bounds**, so both runs include full-input hashing. A new
+`exports/cpu-validation-JOBID/` contains reference/candidate logs, export bundles,
+metrics and `validation_summary.json`. Existing roots are rejected, and source,
+input/model/config compatibility and confidence comparisons remain strict.
+The enabled backend must also be confirmed; confidence-only comparisons still
+exit 1 after retaining the report. Any extraction failure stops the job and
+leaves the partial report/logs for inspection.
+
+Copy that entire validation folder plus `slurm-JOBID.out` back for review.
+Check frame coverage, OCR failures and precision, all transition indices and
+cycle pairing, the rejected dark-adaptation cycle, and confidence differences
+near the acceptance threshold before adopting defaults or adding workers.
+This is one paired correctness validation, not a repeated full-video timing
+benchmark: the reference runs first and can warm filesystem caches. The disabled
+full-video reference will dominate runtime; extrapolate from decoded frame
+counts and measured processing throughput, not the video's nominal FPS. Several
+participants and other target platforms still require validation afterward.
+No model changes, new dependencies or container rebuild are required.
+
 ## Read the results and validate finalists
 
 `benchmark_summary.json` retains the schedule, thread policy, each trial's

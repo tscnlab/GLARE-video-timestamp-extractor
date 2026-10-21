@@ -33,6 +33,23 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(all(item["settings"]["cpu_threads"] == 2 for item in batches))
         self.assertEqual(len(trial_plan("mkldnn", 2, 64, False, 1, 0)), 2)
 
+    def test_enabled_thread_and_batch_sweeps_keep_mkldnn_and_other_axis_fixed(self):
+        """Retune one axis with acceleration on, without changing the reference."""
+        for sweep, axis, values in (("threads", "cpu_threads", [1, 2, 4, 8]),
+                                    ("batch-size", "batch_size", [16, 32, 64, 128])):
+            with self.subTest(sweep=sweep):
+                plan = trial_plan(sweep, 8, 16, True, 3, 0)
+                self.assertEqual(plan, trial_plan(sweep, 8, 16, True, 3, 0))
+                self.assertEqual(len(plan), 12)
+                for repeat in range(1, 4):
+                    cases = [item["settings"] for item in plan if item["repeat"] == repeat]
+                    self.assertEqual(sorted(item[axis] for item in cases), values)
+                    self.assertTrue(all(item["enable_mkldnn"] for item in cases))
+                    fixed_axis = "batch_size" if sweep == "threads" else "cpu_threads"
+                    self.assertTrue(all(item[fixed_axis] == (16 if sweep == "threads" else 8)
+                                        for item in cases))
+        self.assertEqual(BASELINE, {"cpu_threads": 10, "batch_size": 32, "enable_mkldnn": False})
+
     def test_affinity_preflight_rejects_unrestricted_or_insufficient_masks(self):
         """Do not pretend that a requested Slurm CPU budget guarantees binding."""
         with patch("os.sched_getaffinity", return_value=set(range(10)), create=True):
