@@ -70,6 +70,37 @@ def measure_lamp(frame, roi):
     return dict(zip(MEASUREMENT_FIELDS, (float(red), float(green), float(blue), gray)))
 
 
+def infer_initial_state(levels, differences, thresholds, window):
+    """Return initial ON/OFF as bool, or None without a major persistent edge.
+
+    Inputs are selected-channel levels/differences, per-channel noise thresholds
+    and the confirmation-window length. Compare neighbouring-window medians,
+    not individual frame jumps: a real onset can span multiple frames while a
+    later offset happens in one. The first major persistent change establishes
+    direction; absolute brightness alone cannot establish emitted light.
+    """
+    changes = []
+    candidates = np.flatnonzero(np.any(np.abs(differences) >= thresholds, axis=1))
+    for index in candidates:
+        if index == 0 or index + window > len(levels):
+            continue
+        before = np.median(levels[max(0, index - window):index], axis=0)
+        after = np.median(levels[index:index + window], axis=0)
+        change = after - before
+        if np.any(np.abs(change) >= thresholds):
+            changes.append(change)
+    if not changes:
+        return None
+    changes = np.asarray(changes)
+    major = np.maximum(thresholds, float(np.max(np.abs(changes))) * 0.5)
+    for change in changes:
+        important = np.abs(change) >= major
+        if np.any(important):
+            channel = int(np.argmax(np.abs(change) * important))
+            return bool(change[channel] < 0)
+    return None
+
+
 def detect_light_transitions(measurements, config=LightConfig()):
     """Return per-frame source states, confirmed physical edges and detector QC.
 
@@ -100,16 +131,9 @@ def detect_light_transitions(measurements, config=LightConfig()):
     dark_reference = np.percentile(levels, config.dark_percentile, axis=0)
     window = config.confirmation_frames
     # Exposure can make the dark source brighter early than late in a video.
-    # Infer startup state from the direction of the first major observed edge
+    # Infer startup state from the direction of the first major persistent edge
     # rather than declaring a high initial background to be emitted light.
-    strongest = float(np.max(np.abs(differences)))
-    initial_on = None
-    for delta in differences[1:]:
-        important = np.abs(delta) >= np.maximum(thresholds, strongest * 0.5)
-        if np.any(important):
-            channel = int(np.argmax(np.abs(delta) * important))
-            initial_on = bool(delta[channel] < 0)
-            break
+    initial_on = infer_initial_state(levels, differences, thresholds, window)
     is_on = bool(initial_on) if config.initial_state == "auto" else config.initial_state == "on"
     states = np.full(len(levels), "ON" if is_on else "OFF", dtype=object)
     dark_before_on = dark_reference.copy()

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glare-video-timestamp-extractor"
-version = "0.4.1"
+version = "0.4.2"
 description = "Reproducible per-frame extraction of burned-in video clock timestamps"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

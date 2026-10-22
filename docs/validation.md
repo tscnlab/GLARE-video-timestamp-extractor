@@ -1,4 +1,71 @@
-# Initial validation
+# Validation record
+
+## Full-cohort audit and initial-state correction (job 1144090)
+
+The v0.4.1 cohort run completed 24 full videos, totaling 2,074,610 frames,
+in 4 h 20 min 42 s. All scientific artifact hashes, consecutive frame indices,
+decoder counts and release provenance passed the audit. There were 89
+`invalid_format` OCR gaps (99.99571% recognized) and no backwards timestamps.
+Participant 300's scientific artifact hashes matched the prior full-video
+validation (job 1141749) exactly.
+
+### Split onset in participant 315
+
+Twenty-three participants had 30 matched light cycles. Participant 315 had
+29 onsets and 30 offsets because automatic startup inference inspected the
+first frame jump exceeding half the recording's largest individual jump.
+Its first onset spanned two frames (blue-channel steps approximately 62.12 and
+63.93), both below that 66.89-unit threshold. The first qualifying edge was
+therefore the offset at frame 18658, incorrectly implying an initially lit
+recording. The clock/measurement rows themselves were preserved correctly.
+
+The detector now infers startup direction from persistent changes between the
+same neighbouring-frame median windows used for confirmation. This recognizes
+split transitions while rejecting isolated spikes and retaining relative
+major-edge selection over small dark-adaptation changes. Event localization
+is unchanged: the strongest observed local step is retained, not interpolated.
+Explicit `--initial-light-state on/off` overrides still work as before.
+
+Replaying this version on each participant's saved RGB/gray measurements,
+with the recorded light parameters, recovers 30 onsets/30 offsets for 315
+(first onset frame **17707**, observed clock **17:36:46**). All event indices
+and per-frame light states for the other 23 participants are unchanged. Tests
+cover split first onsets, split first offsets from genuinely lit starts,
+dark-adaptation drift, flashes and exact event/timestamp joins. No OCR rerun
+was needed for this diagnostic replay. It did not modify original exports.
+
+### OCR gaps and recovery policy
+
+All 89 invalid readings have a clock prefix followed by extra OCR characters,
+for example `17:10:241`; the strict parser correctly rejects them rather than
+silently truncating. Eighteen gaps coincide with observed offsets across 14
+participants, and no onset timestamp is missing. In sampled raw-frame failures
+and neighbouring/control crops for participants 300, 301
+and 321, the red same-frame clock is legible while the image background changes
+or has sharp brightness boundaries. Contrast/background sensitivity is a
+plausible explanation, not proof of a particular camera/codec mechanism.
+
+Of the 89 gaps, 74 have the same nearest accepted reading on either side;
+15 have different readings across a clock-second boundary. Neither case is
+automatically filled. In particular, equal neighbour readings are a consistency
+check, not an independently observed replacement on the target frame.
+
+The scientifically preferred recovery is a new observation of the **same
+source frame**: a targeted OCR retry using documented crop/contrast/red-text
+isolation, followed by frame-level human review of unresolved or disagreeing
+cases. Retain original raw OCR/status, the verified source-frame identity,
+retry settings/model versions, recovered reading, method and reviewer. Use
+neighbours only for QC, preserve whole-second display precision, and leave
+unreadable cases missing. Do not automatically strip trailing digits, average
+adjacent times, fill from nominal FPS, or force an expected trial duration.
+
+The initial-state correction itself does not fill timestamps. A subsequent
+same-frame red-clock retry is implemented and tested in [ocr-retry.md](ocr-retry.md).
+No existing cohort CSV/QC/manifest has been edited.
+Any corrected annotation/recovery output must be published separately with
+updated provenance and hashes, preserving the original release outputs.
+
+## Earlier bounded validation
 
 Validation date: 8 October 2026. These were bounded tests, not full participant
 exports. Production exports should be generated from the tagged release with

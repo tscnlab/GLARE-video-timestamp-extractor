@@ -24,6 +24,7 @@ def compare_csv(reference, candidate, confidence_fields):
         if before.fieldnames != after.fieldnames:
             return {"headers_match": False, "different_rows": None,
                     "confidence_changed_rows": None, "max_confidence_delta": None, "example_frames": []}
+        confidence_fields = confidence_fields.intersection(before.fieldnames)
         for first, second in zip_longest(before, after):
             changed = first is None or second is None or any(
                 first[key] != second[key] for key in before.fieldnames if key not in confidence_fields)
@@ -72,7 +73,8 @@ def compare_bundles(reference, candidate):
     if (before_config != after_config or before["input_video_identity"] != after["input_video_identity"]
             or before["ocr_model"] != after["ocr_model"]):
         return {"status": "incompatible", "reason": "Input, window, software, model or scientific settings differ"}
-    frames = compare_csv(reference / "frame_timestamps.csv", candidate / "frame_timestamps.csv", {"confidence"})
+    frames = compare_csv(reference / "frame_timestamps.csv", candidate / "frame_timestamps.csv",
+                         {"confidence", "original_confidence"})
     events = compare_csv(reference / "light_transitions.csv", candidate / "light_transitions.csv", {"ocr_confidence"})
     before_qc = json.loads((reference / "qc.json").read_text())
     after_qc = json.loads((candidate / "qc.json").read_text())

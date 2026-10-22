@@ -88,6 +88,35 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(qc["initial_state"], "OFF")
         self.assertEqual([row["frame_index"] for row in events], [30, 60, 100, 130])
 
+    def test_split_first_onset_is_not_mistaken_for_an_initially_lit_recording(self):
+        """Participant 315's two-step onset must precede its single-step offset."""
+        levels = np.full((180, 3), 37.)
+        levels[30] = 99.
+        levels[31:70] = 163.
+        levels[70:100] = 36.
+        levels[100:140] = 170.
+        states, events, qc = detect_light_transitions(lamp_array(levels))
+        self.assertEqual(qc["initial_state"], "OFF")
+        self.assertEqual(qc["on_count"], 2)
+        self.assertEqual(qc["off_count"], 2)
+        self.assertEqual(qc["unpaired_offset_count"], 0)
+        # Event localization is unchanged: choose the strongest observed step,
+        # not an invented start time or an earlier neighbouring frame.
+        self.assertEqual([row["frame_index"] for row in events], [31, 70, 100, 140])
+        self.assertTrue(np.all(states[:31] == "OFF"))
+        self.assertEqual(qc["warnings"], [])
+
+    def test_split_first_offset_preserves_genuinely_initially_lit_recording(self):
+        """Do not solve split onsets by forcing every recording to start OFF."""
+        levels = np.full((180, 3), 37.)
+        levels[:30] = 163.
+        levels[30] = 99.
+        levels[100:140] = 170.
+        _, events, qc = detect_light_transitions(lamp_array(levels))
+        self.assertEqual(qc["initial_state"], "ON")
+        self.assertEqual([row["frame_index"] for row in events], [30, 100, 140])
+        self.assertEqual(events[0]["quality_status"], "unpaired_offset")
+
     def test_colour_change_while_emitting_is_not_an_off_on_cycle(self):
         """Red→green→blue continuously lit switches preserve one light cycle."""
         levels = np.full((120, 3), 20.)

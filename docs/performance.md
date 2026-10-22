@@ -88,6 +88,7 @@ Each fresh video's `manifest.json` contains `performance.stage_wall_seconds`:
 | `video_decoding` | `VideoCapture.read()`: source I/O and decoding, not decoding alone |
 | `preprocessing_and_lamp_measurement` | Timestamp crop/resize and same-frame lamp pixels |
 | `ocr_inference` | Fully consume `predict()`, including the backend's own preprocessing/results work |
+| `ocr_retry_preprocessing`, `ocr_retry_inference` | Red-clock preprocessing and extra predictions for failed first-pass frames only; primary batch counters exclude these retries |
 | `observation_parsing_and_writing` | Parse raw predictions and write intermediate observations |
 | `timestamp_validation` | Validate format/precision/sequence and read/write the intermediate mapping |
 | `lamp_measurement_loading`, `lamp_detection` | Read saved pixel measurements; then run the unchanged sequential state tracker |

@@ -18,6 +18,7 @@ STAGES = (
     "decoder_setup_and_seek", "model_acquisition", "model_artifact_hashing",
     "video_decoding", "preprocessing_and_lamp_measurement", "ocr_inference",
     "observation_parsing_and_writing", "timestamp_validation",
+    "ocr_retry_preprocessing", "ocr_retry_inference",
     "lamp_measurement_loading", "lamp_detection", "final_csv_writing",
     "qc_writing", "output_hashing",
 )

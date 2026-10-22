@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import __version__
 from .parsing import parse_timestamp
+from .ocr import AUDIT_FIELDS, RETRY_POLICY, observation, retry_red_clocks
 from .performance import PerformanceRecorder, recognizer_metadata
 from .light import DEFAULT_LAMP_ROI, EVENT_FIELDS, MEASUREMENT_FIELDS, LightConfig, detect_light_transitions, measure_lamp
 from .provenance import get_provenance, require_release, runtime_metadata, sha256_file, utc_now
@@ -22,10 +23,10 @@ from .provenance import get_provenance, require_release, runtime_metadata, sha25
 DEFAULT_ROI = (238, 2, 220, 36)
 DEFAULT_MODEL = "PP-OCRv6_medium_rec"
 DEFAULT_CPU_THREADS = 10
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 CSV_FIELDS = ["frame_index", "timestamp", "timestamp_kind", "fraction_digits",
               "timestamp_precision_s", "clock_seconds", "confidence", "status",
-              "sequence_warning", "raw_text", "normalized_text"]
+              "sequence_warning", "raw_text", "normalized_text", *AUDIT_FIELDS]
 
 
 def validate_cpu_options(cpu_threads, enable_mkldnn):
@@ -101,7 +102,9 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
     """Write one raw OCR observation per decoded frame using bounded batch memory.
 
     Returns decoded count and high-confidence format/precision counts. No frame
-    sampling, interpolation or timestamp correction is performed. An optional
+    sampling, interpolation or timestamp imputation is performed. Failed red
+    clocks get audited same-frame retries before the batch crops are discarded.
+    An optional
     PerformanceRecorder collects decoding, preprocessing and OCR/CSV timings.
     """
     import cv2
@@ -115,7 +118,8 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
     recognized = 0
     last_progress = 0
     started = time.perf_counter()
-    fields = ["frame_index", "raw_text", "normalized_text", "confidence", "status", *MEASUREMENT_FIELDS]
+    fields = ["frame_index", "raw_text", "normalized_text", "selected_text", "confidence", "status",
+              *AUDIT_FIELDS, *MEASUREMENT_FIELDS]
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
@@ -130,21 +134,19 @@ def decode_observations(video, path, recognizer, *, roi, scale, batch_size,
             if len(results) != len(indices):
                 raise ValueError("OCR returned a different number of results than input frames")
             with timings.measure("observation_parsing_and_writing"):
-                for index, result, lamp in zip(indices, results, lamp_rows):
-                    values = result.json["res"]
-                    text = str(values["rec_text"])
-                    confidence = float(values["rec_score"])
-                    normalized, parsed = parse_timestamp(text, timestamp_format)
-                    status = ("invalid_format" if parsed is None else
-                              "low_confidence" if not math.isfinite(confidence) or confidence < min_confidence
-                              else "recognized")
-                    if status == "recognized":
+                records = [observation(str(result.json["res"]["rec_text"]),
+                                       float(result.json["res"]["rec_score"]), timestamp_format)
+                           for result in results]
+            retry_red_clocks(images, records, recognizer, batch_size=batch_size,
+                             min_confidence=min_confidence, timestamp_format=timestamp_format,
+                             timings=timings)
+            with timings.measure("observation_parsing_and_writing"):
+                for index, record, lamp in zip(indices, records, lamp_rows):
+                    _, parsed = parse_timestamp(record["selected_text"], timestamp_format)
+                    if record["status"] == "recognized":
                         counts[(parsed.kind, parsed.fraction_digits)] += 1
                         recognized += 1
-                    writer.writerow({"frame_index": index, "raw_text": text,
-                                     "normalized_text": normalized,
-                                     "confidence": confidence if math.isfinite(confidence) else "",
-                                     "status": status, **lamp})
+                    writer.writerow({"frame_index": index, **record, **lamp})
             if progress and (decoded - last_progress >= progress_step or decoded == expected_frames):
                 denominator = expected_frames if expected_frames is not None else "?"
                 elapsed = time.perf_counter() - started
@@ -266,6 +268,8 @@ def finalize_mapping(observations, output, counts, *, timestamp_format="auto", f
                   and (timestamp_format == "auto" or key[0] == timestamp_format)]
     selected = max(candidates, key=lambda item: (item[1], item[0]))[0] if candidates else None
     status_counts = Counter()
+    original_counts = Counter()
+    retry_frames = retry_agreements = retry_recovered = 0
     confidence_sum = 0.0
     accepted = 0
     total = 0
@@ -281,7 +285,12 @@ def finalize_mapping(observations, output, counts, *, timestamp_format="auto", f
         for row in csv.DictReader(source):
             total += 1
             status = row["status"]
-            normalized, parsed = parse_timestamp(row["raw_text"], timestamp_format)
+            original_counts[row.get("original_status", status)] += 1
+            consensus = row.get("ocr_method") == "red_text_consensus"
+            retry_frames += row.get("ocr_retry_attempts", "[]") != "[]"
+            retry_agreements += consensus
+            normalized, _ = parse_timestamp(row["raw_text"], timestamp_format)
+            _, parsed = parse_timestamp(row.get("selected_text", row["raw_text"]), timestamp_format)
             if status == "recognized" and selected and (parsed.kind, parsed.fraction_digits) != selected:
                 status = "unexpected_precision" if parsed.fraction_digits != selected[1] else "unexpected_format"
             if status == "recognized" and selected is None:
@@ -289,6 +298,7 @@ def finalize_mapping(observations, output, counts, *, timestamp_format="auto", f
             warning = ""
             reading = parsed if status == "recognized" else None
             if reading is not None:
+                retry_recovered += consensus
                 current = reading.ordering_seconds
                 if previous is not None:
                     if current < previous:
@@ -316,6 +326,7 @@ def finalize_mapping(observations, output, counts, *, timestamp_format="auto", f
                 "confidence": row["confidence"], "status": status,
                 "sequence_warning": warning, "raw_text": row["raw_text"],
                 "normalized_text": normalized,
+                **{key: row.get(key, "") for key in AUDIT_FIELDS},
             })
     coverage = accepted / total if total else 0
     return {
@@ -323,6 +334,9 @@ def finalize_mapping(observations, output, counts, *, timestamp_format="auto", f
         "decoded_frame_count": total, "recognized_frame_count": accepted,
         "rejected_frame_count": total - accepted, "recognized_frame_fraction": coverage,
         "status_counts": dict(status_counts),
+        "first_pass_status_counts": dict(original_counts),
+        "ocr_retry_frame_count": retry_frames, "ocr_retry_consensus_frame_count": retry_agreements,
+        "ocr_retry_recovered_frame_count": retry_recovered,
         "detected_timestamp_kind": selected[0] if selected else None,
         "detected_fraction_digits": selected[1] if selected else None,
         "observed_high_confidence_formats": {f"{kind}:{digits}": count for (kind, digits), count in sorted(counts.items())},
@@ -419,6 +433,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
               "min_confidence": min_confidence, "timestamp_format": timestamp_format,
               "fraction_digits": fraction_digits, "device": device, "model_name": model_name,
               "custom_model_hashes": custom_model_hashes,
+              "ocr_retry": RETRY_POLICY,
               "test_start_frame": test_start_frame,
               "test_duration_frames": test_duration_frames,
               "extractor_release": provenance, "package_versions": runtime["packages"],

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.4.2 — 2026-10-22
+
+- Automatically retry invalid/low-confidence red clocks on the same frame using
+  contrast and binary red-text isolation. Require two high-confidence agreeing
+  readings; never replace a valid first pass or infer time from other frames.
+  Preserve primary OCR and retry audit evidence in four new frame-CSV columns
+  (bundle schema 1.2.0); record retry policy in cache configuration and counters
+  in QC, with separate retry-preprocessing/inference timings.
+- Real-model validation on all 89 rejected frames from job 1144090 recovers
+  89/89, including 18/18 light-off readings, in 19.37 seconds of local retry
+  processing. Preserve the original cohort exports; retain a reproducible
+  targeted test script and separately archived frame/result evidence.
+- Infer automatic initial lamp state from persistent neighbouring-window level
+  changes, not the largest individual frame jump. Recover participant 315's
+  split first onset without forcing genuinely initially lit videos to OFF.
+  Preserve observed-edge localization and timestamp precision/rejection rules.
+- Add split-onset/offset regression tests; replay on job 1144090's saved lamp
+  measurements restores 30 cycles for participant 315 and leaves the other
+  23 participants' event frames and light states unchanged. Original exports
+  are not overwritten by this code change.
+
 ## 0.4.1 — 2026-10-22
 
 - Align Python/package/lockfile/citation versions with the corrected `v0.4.1`

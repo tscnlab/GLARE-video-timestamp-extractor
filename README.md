@@ -160,6 +160,15 @@ minority-format readings remain explicit gaps.
 match the chosen format. OCR is not guaranteed to work for every font, angle or
 overlay; inspect QC and adjust the crop/scale as necessary.
 
+GLARE uses red clocks. Invalid-format or low-confidence first-pass readings
+automatically get two same-frame retries: red-excess contrast isolation and a
+binary version of that isolation. Both must meet the existing confidence/format
+rules and agree exactly on the timestamp, including displayed fractional digits.
+Valid first-pass readings are never replaced. No neighbouring timestamps,
+nominal FPS or expected trial duration are used to fill gaps. The video-level
+precision check still applies afterward. Original OCR evidence and both retry
+results are retained; see [retry validation](docs/ocr-retry.md).
+
 ## Output contract
 
 A GLARE participant input creates (whether selected as a recursive root, a
@@ -183,9 +192,9 @@ Generic top-level videos outside numeric participant folders use
 `exports/video_stem/`. Each participant/session must contain one video;
 multiple recordings mapping to the same bundle are rejected before extraction.
 
-### Every field in `frame_timestamps.csv` (schema 1.1.0)
+### Every field in `frame_timestamps.csv` (schema 1.2.0)
 
-All 19 columns are listed individually below, in export order. There is one row
+All 23 columns are listed individually below, in export order. There is one row
 per decoded frame, including rejected OCR readings, and no CSV index column.
 An empty cell means unavailable/not applicable, never zero by implication.
 
@@ -197,11 +206,15 @@ An empty cell means unavailable/not applicable, never zero by implication.
 | `fraction_digits` | Integer | Number of observed fractional digits, 0–6; zero for whole-second clocks, blank for rejected OCR. |
 | `timestamp_precision_s` | Decimal, seconds | Display quantum: `1`, `0.1`, `0.001`, etc. Blank for rejected OCR. Not an accuracy estimate. |
 | `clock_seconds` | Decimal, seconds | Observed seconds since midnight, including observed fractional digits. Does not include the date or unwrap midnight; blank for rejected OCR. |
-| `confidence` | Number, score | OCR recognition score, usually 0–1, retained even for rejected readings; blank if nonfinite. Not a calibrated timing-accuracy probability. |
+| `confidence` | Number, score | Original OCR score, or the smaller of the two agreeing retry scores when a retry was selected. Retained even for rejected readings; blank if nonfinite. Not a calibrated timing-accuracy probability. |
 | `status` | String | `recognized`, `invalid_format`, `low_confidence`, `unexpected_precision`, or `unexpected_format`; definitions below. |
 | `sequence_warning` | String | Blank normally; `timestamp_moved_backwards` or `midnight_rollover` when an accepted reading decreases relative to the preceding accepted reading. No correction is made. |
-| `raw_text` | String | Original OCR text, including failed readings. CSV quoting preserves embedded separators. |
-| `normalized_text` | String | Auditable whitespace/glyph normalization of OCR text, even if rejected; not necessarily a valid timestamp. |
+| `raw_text` | String | Unmodified first-pass OCR text, even if a retry subsequently recovers the timestamp. CSV quoting preserves embedded separators. |
+| `normalized_text` | String | Whitespace/glyph normalization of that first-pass text; it may remain invalid even when same-frame retries recover `timestamp`. |
+| `ocr_method` | String | `original` or `red_text_consensus`, identifying which observation supplied the selected reading. |
+| `original_confidence` | Number, score | First-pass score, retained separately from any selected retry score. Blank if nonfinite. |
+| `original_status` | String | First-pass `recognized`, `invalid_format` or `low_confidence`, before retries and video-level precision checks. |
+| `ocr_retry_attempts` | JSON string | `[]` for untouched original readings; otherwise both methods, raw retry text, scores, parsed timestamps and statuses. `no_red_text` means a model call was skipped. |
 | `lamp_red_mean` | Number, camera units 0–255 | Unsmoothed mean red value within the source ROI; blank when light detection is disabled. |
 | `lamp_green_mean` | Number, camera units 0–255 | Unsmoothed mean green value within the source ROI; blank when light detection is disabled. |
 | `lamp_blue_mean` | Number, camera units 0–255 | Unsmoothed mean blue value within the source ROI; blank when light detection is disabled. |
@@ -225,7 +238,7 @@ OCR status meanings:
 - `unexpected_format`: a high-confidence parsed reading has the selected
   precision but a different timestamp kind from the recording's selected kind.
 
-### Every field in `light_transitions.csv` (schema 1.1.0)
+### Every field in `light_transitions.csv` (unchanged columns; bundle schema 1.2.0)
 
 All 16 columns are listed below, in export order. This CSV contains one row per
 confirmed physical edge. With detection disabled or no confirmed edges, it is
@@ -359,7 +372,10 @@ For rapid pulses or colour switching, reduce `--lamp-edge-window-frames` and
 `--lamp-min-off-frames` to match the protocol (for example 1 and 0). This removes
 some protection against camera artifacts. `--initial-light-state on/off` can
 override automatic startup inference, which uses the first major edge's
-direction. Steady clips without a usable edge have state `UNKNOWN` in auto mode.
+direction from persistent neighbouring-window median changes. This handles
+onsets spread across multiple frames without mistaking the first offset for
+evidence that the recording started illuminated. Steady clips without a usable
+edge have state `UNKNOWN` in auto mode.
 
 Detection assumes a fixed ROI directly showing the source and some dark frames
 for noise/reference calibration. Automatic camera exposure, movements/occlusion,
@@ -438,11 +454,12 @@ cohort runtime promises.
 
 ## Citation and publication
 
-The corrected cohort-run snapshot is **v0.4.1**. The older `v0.4.0` tag is
+The current cohort-run snapshot is **v0.4.2**, including red-clock OCR retries
+and the split-onset initial lamp-state fix. The older `v0.4.0` tag is
 preserved for history but its source still reported 0.3.0; use the corrected
 tag, not a renamed/moved old tag. Package metadata, Python `__version__`,
-`uv.lock`, citation metadata and the release tag must agree. Version-only
-corrections do not require rebuilding the source-bound container.
+`uv.lock`, citation metadata and the release tag must agree. This release does
+not change dependencies and does not require rebuilding the source-bound container.
 
 Each `manifest.json` records package version, exact Git commit, tags, clean/dirty
 state, source fingerprint, lockfile hash, relevant software versions, model
