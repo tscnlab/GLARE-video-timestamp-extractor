@@ -438,6 +438,12 @@ cohort runtime promises.
 
 ## Citation and publication
 
+The corrected cohort-run snapshot is **v0.4.1**. The older `v0.4.0` tag is
+preserved for history but its source still reported 0.3.0; use the corrected
+tag, not a renamed/moved old tag. Package metadata, Python `__version__`,
+`uv.lock`, citation metadata and the release tag must agree. Version-only
+corrections do not require rebuilding the source-bound container.
+
 Each `manifest.json` records package version, exact Git commit, tags, clean/dirty
 state, source fingerprint, lockfile hash, relevant software versions, model
 artifact hashes, raw-video identity and output hashes. Full-source filesystem

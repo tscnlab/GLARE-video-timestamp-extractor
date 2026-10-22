@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.1 — 2026-10-22
+
+- Align Python/package/lockfile/citation versions with the corrected `v0.4.1`
+  release tag. The previous `v0.4.0` snapshot still reported version 0.3.0 and
+  could not pass the matching-tag release guard. Preserve that historical tag;
+  this correction does not alter extraction algorithms or model dependencies.
 - Add portable `--workers` CPU video concurrency (default one), independent
   fresh processes with native thread caps, per-run/per-video logs, a single
   deterministic coordinator summary, input-count preflight, failure isolation

@@ -2,6 +2,7 @@
 
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -11,6 +12,15 @@ from glare_video_timestamps.provenance import PROJECT_ROOT, get_provenance, requ
 
 class ProvenanceTests(unittest.TestCase):
     """Exercise citable release and development source identity constraints."""
+
+    def test_package_metadata_lock_and_citation_match_python_version(self):
+        """Version bumps must update all release metadata, not just a Git tag."""
+        project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text())["project"]
+        lock = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text())
+        own_package = next(item for item in lock["package"] if item["name"] == project["name"])
+        self.assertEqual(project["version"], __version__)
+        self.assertEqual(own_package["version"], __version__)
+        self.assertIn(f"\nversion: {__version__}\n", (PROJECT_ROOT / "CITATION.cff").read_text())
 
     def test_release_requires_clean_tagged_locked_source(self):
         """A version label alone cannot claim a verified research release."""
