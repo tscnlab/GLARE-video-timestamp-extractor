@@ -18,6 +18,10 @@ def build_parser():
     parser.add_argument("--input", type=Path, nargs="+", required=True, help="One or more video files or folders.")
     parser.add_argument("--output-folder", type=Path, required=True)
     parser.add_argument("--recursive", action="store_true", help="Search folders recursively and preserve their relative structure.")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="Concurrent independent CPU videos (default: 1). Each worker uses --cpu-threads native threads.")
+    parser.add_argument("--expected-videos", type=int,
+                        help="Refuse extraction if discovery does not find exactly this many videos.")
     parser.add_argument("--roi", type=int, nargs=4, default=DEFAULT_ROI,
                         metavar=("X", "Y", "WIDTH", "HEIGHT"),
                         help="Timestamp crop; default 238 2 220 36 includes the GLARE clock and fractional suffix.")
@@ -66,6 +70,7 @@ def main(arguments=None):
     try:
         result = extract_inputs(
             args.input, args.output_folder, recursive=args.recursive,
+            workers=args.workers, expected_videos=args.expected_videos,
             roi=tuple(args.roi), scale=args.scale, batch_size=args.batch_size,
             cpu_threads=args.cpu_threads, enable_mkldnn=args.enable_mkldnn,
             min_confidence=args.min_confidence, timestamp_format=args.timestamp_format,

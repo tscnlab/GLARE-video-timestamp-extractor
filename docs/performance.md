@@ -1,5 +1,11 @@
 # Performance measurement
 
+For current production settings and the full benchmark record, start with the
+[saved report](benchmarks/benchmark-report.html) and its
+[R Markdown source](benchmarks/benchmark-report.Rmd). `run.sh` now processes the
+full cohort with four concurrent videos; it does **not** run the old baseline.
+The sections below document the earlier instrumentation and timing definitions.
+
 After baseline instrumentation, use the [step-2 CPU tuning guide](cpu-benchmark.md)
 for staged thread, batch-size and MKL-DNN screens.
 
@@ -12,19 +18,23 @@ warm-up predictions are introduced in this step.
 
 ### Run the first baseline on Nyx
 
-From the repository on the login node, submit the existing script:
+At this historical profiling step, `run.sh` analyzed participant 300 from frame
+0 for 1,000 frames, using one task and 10 CPUs. To reproduce a bounded baseline,
+use the normal extractor explicitly, with a separate output folder, for example:
 
 ```bash
-sbatch run.sh
+uv run --locked python extract_video_timestamps.py \
+  --input /path/to/300 --recursive \
+  --output-folder exports/benchmark-300-first-1000-frames \
+  --workers 1 --cpu-threads 10 --batch-size 32 --no-mkldnn \
+  --test-start-frame 0 --test-duration-frames 1000
 ```
 
-`run.sh` still analyzes participant 300, starting at frame 0 for 1,000 frames.
-It now requests one task and 10 CPUs per task explicitly. This is an allocation,
-not a request to change Paddle's thread count. `--exclusive` is retained for the
-baseline: the job still reserves a whole node even if this one process only
-uses its requested CPUs. Record that reservation when assessing efficiency.
-The script also labels storage `nyx-ptmp`, hashes the SIF once before launching
-extraction, and propagates extraction failures to Slurm rather than exiting 0.
+The historical Slurm baseline retained `--exclusive`, reserving a whole node
+even though one process used its requested CPUs. Record that reservation when
+assessing efficiency. The current production script instead requests 32 CPUs
+for four eight-thread video processes, retaining explicit storage/image identity
+and nonzero exits for failed videos.
 
 With the repository bound into the existing image, these changes need no
 container rebuild. Results are written into a new folder:
@@ -39,7 +49,7 @@ exports/benchmark-300-first-1000-frames/
     qc.json
 ```
 
-Use a **different output folder for each repeat** (edit the folder in `run.sh`).
+Use a **different output folder for each repeat** (the `--output-folder` option).
 Otherwise a matching completed export is reused, which is not an extraction
 benchmark. Do not run two processes writing to the same bundle. Three fresh
 repeats of the same frame window provide an initial baseline; keep each result
@@ -57,6 +67,13 @@ cleanup. The first fresh video loads the model; later fresh videos share it
 not an artificially high frame rate. The batch-level `performance` counters
 include discovery and shared provenance collection, ending before summary
 serialization. Neither scope includes Python/CLI startup or container launch.
+For concurrent extraction, each fresh process loads its own model; per-video
+times exclude child startup but the overall batch wall time includes it.
+`performance.process_cpu_scope` identifies coordinator-only CPU timing; use
+`summed_video_process_cpu_seconds` and per-video metrics for completed video
+work, not coordinator CPU time as a measure of worker activity. `execution`
+records worker count, thread policy, inventory and the private per-run log
+directory. The coordinator is the only batch-summary writer.
 The shell's `time srun ...` includes launch overhead, but its user/system CPU
 values describe the launcher, not reliable CPU usage of extraction on the node.
 

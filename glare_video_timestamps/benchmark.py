@@ -10,14 +10,13 @@ import sys
 import time
 from pathlib import Path
 
-from .batch import discover_videos
+from .batch import THREAD_ENVIRONMENT, discover_videos
 from .cli import build_parser as extraction_parser
 from .comparison import compare_bundles, verified_manifest
 from .extraction import DEFAULT_CPU_THREADS, validate_cpu_options, validate_options, write_json
 from .provenance import get_provenance, runtime_metadata
 
 
-THREAD_ENVIRONMENT = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")
 BASELINE = {"cpu_threads": DEFAULT_CPU_THREADS, "batch_size": 32, "enable_mkldnn": False}
 
 
@@ -157,6 +156,8 @@ def main(arguments=None):
     parser = build_parser()
     args, forwarded = parser.parse_known_args(arguments)
     options = extraction_parser().parse_args([*forwarded, "--output-folder", str(args.output_folder)])
+    if options.workers != 1:
+        parser.error("CPU tuning measures one video process; use --workers 1")
     if args.repeats < 1 or options.device != "cpu" or options.overwrite:
         parser.error("Use --repeats >= 1, --device cpu, and no --overwrite")
     if options.test_duration_frames is None:

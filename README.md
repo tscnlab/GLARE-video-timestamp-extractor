@@ -49,6 +49,82 @@ input discovery. Supported container suffixes are `.avi`, `.mp4`, `.mov`,
 
 The installed `glare-video-timestamps` command takes exactly the same arguments.
 
+## Full GLARE-W run on Nyx
+
+The normal `run.sh` now processes the entire cohort, **not** a benchmark or a
+1,000-frame test. From the updated repository on the login node:
+
+```bash
+DATA_ROOT=/path/to/GLARE-W-data-raw-face-videos sbatch run.sh
+```
+
+It expects **24 videos**, processes up to **four videos concurrently**, and uses
+the validated Nyx settings: **8 CPU threads per video, MKL-DNN on, batch 128**.
+The job requests one exclusive node, 32 CPUs and 32 GiB RAM. This conservative
+concurrency choice is not a benchmarked optimum. Each video is decoded in order
+with independent OCR/light state; there is no within-video chunking. Videos and
+the mounted data are not modified. The existing model-filled SIF works with the
+bound updated checkout; no container rebuild is needed.
+
+Results go to `exports/full-cohort/<participant>/`. The coordinator alone writes
+`exports/full-cohort/batch_summary.json`, including the discovered inventory,
+worker settings, exports and failures. Per-video progress and errors are in
+`exports/full-cohort/.runs/run-*/<participant>.log`; the Slurm output prints the
+current run directory and completions. For example:
+
+```bash
+tail -f exports/full-cohort/.runs/run-XXXXX/300.log
+```
+
+Replace `run-XXXXX` with the directory printed by your job. A failed video does
+not discard successful videos; the job exits nonzero when any video fails.
+Re-submit the same command to resume **matching complete exports**, keeping
+source, input and scientific settings fixed. Source/configuration changes or
+incomplete/conflicting bundles require a new output folder or deliberate
+`--overwrite`; do not start two jobs against the same output folder. Review all
+per-video `qc.json` files after the run. This is not a claim that every
+participant has already been scientifically validated.
+
+An optional quick test uses the same code without a new benchmark campaign:
+
+```bash
+DATA_ROOT=/path/to/GLARE-W-data-raw-face-videos sbatch run.sh \
+  --output-folder /workspace/exports/cohort-smoke --test-duration-frames 1000
+```
+
+Keep test outputs separate: their frame limit and partial input-hash scope
+deliberately differ from a full export. To override the image, set
+`CONTAINER_IMAGE=/path/to/image.sif` when submitting.
+
+### Concurrent processing on a normal machine
+
+`--workers N` is portable and defaults to **1**. More than one worker requires
+CPU execution and starts independent fresh Python processes, each with its own
+model and native thread caps. The supervising threads never run OCR. Supply a
+sensible total budget (`workers × cpu-threads`); under Slurm this is checked
+against `SLURM_CPUS_PER_TASK`. A cached model must be available before concurrent
+work: the container already includes it; locally run `python install_models.py`
+once if needed. No new dependencies are required.
+
+```bash
+uv run --locked python extract_video_timestamps.py \
+  --input /path/to/raw --recursive --output-folder exports/local \
+  --workers 2 --cpu-threads 2
+```
+
+Leave MKL-DNN off on an unverified platform. The public API accepts the same
+`workers` and optional `expected_videos` arguments. Custom recognizer providers
+and GPU execution retain the single-worker path. Worker count is orchestration
+metadata, not a change to the per-frame output schema or cache configuration.
+
+For settings, results and caveats, open the saved
+[benchmark report](docs/benchmarks/benchmark-report.html). Its
+[R Markdown source](docs/benchmarks/benchmark-report.Rmd) regenerates tables from
+the archived JSON summaries. Diagnostic scripts `benchmark_cpu.py`,
+`run_cpu_benchmark.sh` and `run_cpu_validation.sh` remain available separately;
+**do not use them for the production cohort**, since they intentionally repeat
+work and may run the slow reference first.
+
 ## Select the displayed timestamp
 
 The default crop is `238 2 220 36` (x, y, width, height). It covers the top-left
@@ -344,21 +420,21 @@ Each fresh export records stage timings, first/subsequent OCR-batch timings,
 CPU/thread/allocation metadata and process peak memory in `manifest.json`.
 `batch_summary.json` reports complete per-video processing time and throughput;
 cached exports are explicitly excluded from throughput measurements. No
-timestamp or light-detection settings are changed by profiling. For the first
-1,000-frame HPC baseline, run `sbatch run.sh` and inspect
+timestamp or light-detection settings are changed by profiling. For the
+historical 1,000-frame HPC baseline, see
 `exports/benchmark-300-first-1000-frames/`.
 See the [measurement guide](docs/performance.md) for timing boundaries,
 CPU/memory interpretation and repeatable comparisons.
 
-The current CPU recognizer OCRs every frame. A warm-model benchmark on the
-development Mac processed 96 actual clock crops in 10.36 s (~9.3 frames/s).
-The saved GLARE-W inventory contains 2,074,610 frames across 24 videos: about
-62 hours of OCR alone, with roughly 3–4 days sensible for a full run after
-decoding, file/network IO and sustained-load slowdown. Progress now prints
-observed frames/s and a per-video ETA. Keep the machine awake and the raw volume
-available. This estimate applies to the default CPU model, crop, scale and batch
-size; other hardware/settings can differ. The source-pixel pass is much cheaper
-and does not require extra OCR. See [docs/performance.md](docs/performance.md).
+The CPU recognizer OCRs every frame. Full participant-300 extraction on Nyx
+measured **37.80 frames/s** with the accelerated settings versus 4.77 frames/s
+for the old baseline. The accelerated run took **34 min 3 s** for 77,201 frames,
+with no timestamp/status/transition changes. Four simultaneous videos are a
+practical cohort setting, not a guaranteed fourfold speedup. Progress logs
+report measured processing throughput and remaining work; no recording duration
+is inferred from nominal FPS. Historical Mac microbenchmarks and all HPC
+comparisons are retained in the benchmark report rather than used as current
+cohort runtime promises.
 
 ## Citation and publication
 
@@ -381,8 +457,9 @@ This repository uses `0.x.x` development versions until it is ready for its
 first stable `1.0.0` release, alongside the other extractors. Development tags
 identify reproducible snapshots, not a backward-compatibility promise. No
 migration of earlier development exports is supported; regenerate them when
-the schema or extraction settings change. No full GLARE-W extraction has yet
-been completed.
+the schema or extraction settings change. Full participant-300 extraction has
+been validated against the old baseline; the full 24-video cohort is not yet
+claimed as completed or reviewed.
 Cite the repository's published release URL
 (and an archival DOI when available), plus the release and full commit listed
 in the manifest. `CITATION.cff` supplies software citation metadata; no public

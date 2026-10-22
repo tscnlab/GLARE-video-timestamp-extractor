@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add portable `--workers` CPU video concurrency (default one), independent
+  fresh processes with native thread caps, per-run/per-video logs, a single
+  deterministic coordinator summary, input-count preflight, failure isolation
+  and matching-export resume. Preserve the scientific output schema/algorithm.
+- Prepare `run.sh` for all 24 videos on Nyx with four eight-thread workers,
+  MKL-DNN on, batch 128, 32 CPUs/32 GiB and no test-frame bounds. Keep test and
+  benchmark/paired-validation commands separate from the production run.
+- Archive all saved benchmark tables and full participant-300 correctness/
+  performance conclusions in a reproducible R Markdown report and HTML snapshot.
 - Default the Nyx CPU benchmark submission to explicit exclusive-node unbound
   screening, recording the placement policy without requiring unsupported
   Slurm affinity enforcement. Preserve OCR thread limits and all correctness

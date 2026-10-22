@@ -1,5 +1,10 @@
 # Step 2: tune one CPU model process
 
+This is the retained **diagnostic/history guide**, not a required production
+checklist. The current [benchmark report](benchmarks/benchmark-report.html)
+collects the complete evidence and chosen settings; use `run.sh` for the full
+cohort. No additional tuning campaign is needed before that run.
+
 The normal extractor now accepts `--cpu-threads N` and `--mkldnn` /
 `--no-mkldnn`. Defaults remain **10 threads, MKL-DNN off, batch size 32**:
 the prior pinned Paddle default and explicit MKL-DNN setting. Both new settings

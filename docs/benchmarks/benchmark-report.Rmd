@@ -1,0 +1,137 @@
+---
+title: "GLARE timestamp extraction: benchmark record and run settings"
+date: "2026-10-22"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    self_contained: true
+params:
+  exports_root: "../../exports"
+  python: "../../.venv/bin/python"
+---
+
+<style>
+table { display: block; overflow-x: auto; font-size: 90%; }
+</style>
+
+# Settings to use
+
+For the **Nyx GLARE-W cohort run**, use the normal `run.sh`: **4 concurrent
+videos, 8 CPU threads per video, MKL-DNN on, batch size 128**. Request one
+exclusive node, 32 CPUs and 32 GiB RAM. It processes complete recordings and
+expects exactly 24 videos. This is a conservative operational choice, **not a
+measured concurrency optimum**; no more tuning is required before proceeding.
+
+The single-video accelerated settings were validated against the previous
+default settings on the complete participant-300 video. Processing fell from
+**4 h 29 min 37 s to 34 min 3 s (7.92× faster)**, using approximately 1.97 GiB
+instead of 0.96 GiB peak process RAM. Batch 128's extra benefit over batch 16
+was modest (5.2%), with roughly twice the memory; batch 16 is an optional
+lower-memory alternative, not the current Nyx selection.
+
+Portable API/CLI defaults remain **one worker, 10 threads, batch 32, MKL-DNN
+off**. Those defaults preserve prior behaviour and do not assume that a Mac
+build can activate the same acceleration. The CPU controls and worker count
+are explicit, not machine-name heuristics. The production script is Nyx-specific;
+the extraction code and process launcher are portable.
+
+# What the evidence establishes
+
+- Full participant-300 validation (job **1141749**) preserved all **77,201** frame
+  rows. Both settings recognized **77,197** readings and rejected the same four
+  malformed readings at frames **20543, 20544, 41097 and 47635**. These gaps
+  were not filled or repaired; none coincides with a light transition.
+- All timestamps, OCR statuses, displayed precision, lamp measurements and
+  **30 complete on/off cycles** matched. The initial dark-adaptation false cycle
+  was absent; first onset was frame **16132**. There were no backwards readings,
+  unpaired offsets or light-detection warnings.
+- Frame confidence changed in **43,205** rows, maximum absolute delta
+  **0.00009250640869140625**. Event confidence changed in 35 rows, maximum delta
+  **0.00000011920928955078125**. No acceptance decision changed. Confidence is
+  not calibrated timing accuracy; these are not timestamp differences.
+- The strict validation runner exited 1 for `confidence_only`, after saving
+  everything. This was not an OCR crash. The **normal cohort extractor** instead
+  exits nonzero if a video fails, without running a slow reference or a tuning
+  comparison alongside production extraction.
+- Single-video full-validation results are not cohort-wide or cross-platform
+  ground truth. Per-video QC must still be reviewed after the cohort run.
+- Requested MKL-DNN is not necessarily active MKL-DNN. Earlier Mac smoke tests
+  are interface/fallback checks, not evidence for the Linux speedup.
+
+# Benchmark sequence and interpretation
+
+1. The Mac 1,000-frame profile established that OCR dominated runtime. Historical
+   96-frame development OCR timing (~9.26 frames/s) in `docs/performance.md` was
+   a projection, not a cohort run.
+2. Job **1140426** screened CPU threads without MKL-DNN. Its timings were useful,
+   but changing unignored Slurm-log contents made the saved comparisons
+   incompatible. Generated logs/images were subsequently ignored; scientific
+   provenance checks were not weakened.
+3. Nyx's `TaskPlugin=(null)` left an affinity mask of 128 logical CPUs, on both
+   host and container, irrespective of binding requests. An affinity preflight
+   correctly rejected that setup before OCR. Subsequent jobs explicitly used
+   **exclusive-node unbound screening**, with per-process native thread limits.
+   An affinity mask is not a count of busy or allocated physical cores.
+4. Job **1141247** screened batches with MKL-DNN off: larger batches did not help
+   materially. Job **1141248** then showed a large MKL-DNN benefit on 512 frames.
+5. Job **1141284** repeated the off/on comparison three times over 4096 frames:
+   the enabled median was 118.44 s versus 875.28 s disabled (7.39× faster).
+6. Job **1141408** revisited enabled threads: eight was fastest among 1/2/4/8.
+   Counts above eight remain untested; a global optimum is not claimed.
+7. Job **1141747** revisited enabled batches: batch 128 was consistently fastest
+   among 16/32/64/128. Enabled CSV/QC outputs were byte-identical across tested
+   thread counts, batch sizes and repeated runs on the 4096-frame window.
+8. Job **1141749** performed the full-video paired validation described above.
+   Reference-first ordering can warm caches: it was a correctness validation,
+   not a randomized repeated full-video performance experiment.
+
+Times below are **extraction wall time**, including model acquisition, decoding,
+OCR and export work. Frames/s means measured processing throughput, never video
+playback FPS or a basis for inferred video duration. Reference runs always run
+first; do not pool timings across different hardware, frame windows or sources.
+Results labelled incompatible, failed, incomplete or unconfirmed remain visible.
+
+# Regenerate this report
+
+Raw benchmark exports are deliberately Git-ignored. Keep the original `exports/`
+folders and Slurm logs in the analysis archive. The committed HTML is a readable
+snapshot even when those raw files are not present. Re-rendering needs R's
+`rmarkdown`/`knitr`, Pandoc, and a Python interpreter; **none is an added extractor
+runtime dependency**. From the repository root:
+
+```bash
+Rscript -e 'rmarkdown::render("docs/benchmarks/benchmark-report.Rmd")'
+```
+
+The Python helper uses only the standard library. It reads all available
+`*/benchmark_summary.json` and `*/validation_summary.json` files, plus saved
+single-run batch profiles; the summary hashes below identify the raw evidence.
+It never runs OCR, changes exports, hides confidence changes or reclassifies
+failed comparisons. Scientific bundles were separately hash-checked and compared
+during the audits documented in `docs/cpu-benchmark.md`.
+
+```{r recorded-results, echo=FALSE, results='asis'}
+results <- system2(
+  params$python,
+  c(shQuote("../../benchmarks/summarize.py"), "--exports-root", shQuote(params$exports_root)),
+  stdout = TRUE, stderr = TRUE
+)
+if (!is.null(attr(results, "status")) && attr(results, "status") != 0) {
+  stop(paste(results, collapse = "\n"))
+}
+cat(paste(results, collapse = "\n"))
+```
+
+# Production versus diagnostic commands
+
+- **Full cohort:** `run.sh` / `extract_video_timestamps.py --workers ...`.
+- **Quick smoke test:** same extractor with explicit `--test-start-frame` and
+  `--test-duration-frames`, writing to a separate output folder.
+- **Optional future tuning:** `benchmark_cpu.py` and `run_cpu_benchmark.sh`.
+- **Optional full paired reference comparison:** `run_cpu_validation.sh`.
+
+Do not launch the diagnostic scripts for the cohort run: they intentionally
+repeat work and may run the slow reference first. No additional benchmark
+campaign is required. Freeze the checkout during extraction; resumability
+requires matching input, configuration, software provenance and output hashes.

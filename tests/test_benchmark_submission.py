@@ -78,6 +78,23 @@ class SubmissionTests(unittest.TestCase):
         self.assertIn("BENCHMARK_PLACEMENT must be", result.stderr)
         self.assertFalse(self.arguments_file.exists())
 
+    def test_production_launch_is_full_cohort_with_bounded_accelerated_workers(self):
+        """The normal job uses the validated settings, not a test window/reference run."""
+        environment = {**self.environment, "SLURM_CPUS_PER_TASK": "32"}
+        result = subprocess.run(["bash", str(PROJECT_ROOT / "run.sh")],
+                                cwd=self.root, env=environment, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = json.loads(self.arguments_file.read_text())
+        for flag, value in (("--input", "/data"), ("--workers", "4"), ("--cpu-threads", "8"),
+                            ("--batch-size", "128"), ("--expected-videos", "24"),
+                            ("--output-folder", "/workspace/exports/full-cohort")):
+            self.assertEqual(args[args.index(flag) + 1], value)
+        self.assertIn("--mkldnn", args)
+        self.assertNotIn("--test-start-frame", args)
+        self.assertNotIn("--test-duration-frames", args)
+        self.assertNotIn("--overwrite", args)
+        self.assertFalse(any(arg.startswith("--cpu-bind") for arg in args))
+
     def test_full_validation_runs_two_unbounded_trials_and_preserves_review_exit(self):
         """Exercise the embedded driver without launching Slurm, OCR or a container."""
         stub = self.root / "srun"
