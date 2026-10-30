@@ -12,3 +12,5 @@ slurm-*.out
 slurm-*.err
 *.sif
 
+
+logs/

@@ -348,26 +348,6 @@ def finalize_mapping(observations, output, counts, *, timestamp_format="auto", f
     }
 
 
-def matching_export(output, input_identity, config):
-    """Return a complete matching export only after checking artifact hashes."""
-    try:
-        manifest = json.loads((output / "manifest.json").read_text())
-        if not isinstance(manifest, dict):
-            return None
-        if manifest.get("export_schema_version") != SCHEMA_VERSION:
-            return None
-        if manifest.get("input_video_identity") != input_identity or manifest.get("extraction_config") != config:
-            return None
-        hashes = manifest.get("output_hashes", {})
-        if set(hashes) != {"frame_timestamps.csv", "light_transitions.csv", "qc.json"}:
-            return None
-        if any(sha256_file(output / name) != value for name, value in hashes.items()):
-            return None
-        return manifest
-    except (OSError, ValueError, TypeError):
-        return None
-
-
 def write_json(path, value):
     """Write a deterministic UTF-8 JSON artifact in the active staging folder."""
     path.write_text(json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
@@ -377,7 +357,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
                   batch_size=32, min_confidence=0.9, timestamp_format="auto",
                   fraction_digits="auto", device="cpu", model_name=DEFAULT_MODEL,
                   model_dir=None, test_start_frame=0, test_duration_frames=None,
-                  overwrite=False, require_released_checkout=False, progress=True,
+                  require_released_checkout=False, progress=True,
                   progress_step=300, recognizer_provider=None, provenance=None,
                   lamp_roi=DEFAULT_LAMP_ROI, lamp_config=LightConfig(),
                   cpu_threads=DEFAULT_CPU_THREADS, enable_mkldnn=False):
@@ -385,8 +365,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
 
     Full exports hash the raw video. Bounded tests identify it by filename,
     size and modification time, explicitly recording their partial scope.
-    Existing complete matching bundles are reused before loading OCR. Conflicts
-    require overwrite=True. Successful artifacts are staged before publication;
+    Existing measurement files are refused. Successful artifacts are staged before publication;
     failed decoding or OCR leaves previous exports untouched. Performance
     diagnostics in the manifest measure processing, not recording duration;
     the batch runner additionally times publication and decoder cleanup.
@@ -441,12 +420,8 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
                                   "roi": list(lamp_roi) if lamp_roi is not None else None,
                                   "parameters": lamp_config.to_dict() if lamp_roi is not None else None},
               "interpolation": False}
-    with timings.measure("export_reuse_check"):
-        existing = matching_export(output, identity, config)
-    if existing and not overwrite:
-        return {**existing, "reused": True}
-    if not overwrite and any((output / name).exists() for name in ("frame_timestamps.csv", "light_transitions.csv", "qc.json", "manifest.json")):
-        raise FileExistsError(f"Existing export is incomplete or differs: {output}. Use a new output folder or --overwrite.")
+    if any((output / name).exists() for name in ("frame_timestamps.csv", "light_transitions.csv", "qc.json", "manifest.json")):
+        raise FileExistsError(f"Export already exists: {output}. Use a new output folder.")
     decoder_started = time.perf_counter()
     video = cv2.VideoCapture(str(input_video))
     if not video.isOpened():
@@ -521,6 +496,7 @@ def extract_video(input_video, output_folder, *, roi=DEFAULT_ROI, scale=3.0,
                              for name in ("frame_timestamps.csv", "light_transitions.csv", "qc.json")}
         manifest = {
             "extractor": "glare-video-timestamp-extractor", "extractor_version": __version__,
+            "participant_id": output.name,
             "export_schema_version": SCHEMA_VERSION, "extractor_release": provenance,
             "input_video_identity": identity, "source_video": metadata,
             "decoded_frame_count": decoded, "extraction_scope": "bounded_test" if is_test else "full_video",

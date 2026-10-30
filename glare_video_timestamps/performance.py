@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 STAGES = (
-    "input_hashing", "custom_model_hashing", "export_reuse_check",
+    "input_hashing", "custom_model_hashing",
     "decoder_setup_and_seek", "model_acquisition", "model_artifact_hashing",
     "video_decoding", "preprocessing_and_lamp_measurement", "ocr_inference",
     "observation_parsing_and_writing", "timestamp_validation",

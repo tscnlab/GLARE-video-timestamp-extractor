@@ -21,7 +21,7 @@ from test_extraction import Recognizer, Result, make_video
 
 
 class ParallelTests(unittest.TestCase):
-    """Keep outputs/resume safe and give each video a separate native runtime."""
+    """Keep output writes separate and give each video its own native runtime."""
 
     def test_fresh_parallel_exports_match_serial_with_deterministic_ocr(self):
         """Exercise real worker decoding/JSON transport, with no neural-model download."""
@@ -63,38 +63,20 @@ class ParallelTests(unittest.TestCase):
                 resources = after["runtime"]["resources"]["environment"]
                 self.assertTrue(all(resources[key] == "1" for key in thread_keys))
 
-    def test_real_workers_reuse_verified_bundles_and_keep_other_video_errors(self):
-        """Actual child interpreters reuse two exports and report a broken third input."""
+    def test_existing_outputs_stop_parallel_launch(self):
+        """A rerun refuses existing bundles before starting any worker."""
         with tempfile.TemporaryDirectory() as value:
             root = Path(value)
             raw, output = root / "raw", root / "exports"
-            raw.mkdir()
-            for name in ("300", "301"):
-                (raw / name).mkdir()
-                make_video(raw / name / "recording.avi")
-            options = {"cpu_threads": 1, "lamp_roi": None, "lamp_config": LightConfig(), "progress": False}
-            provenance = {"release_id": "parallel-test"}
-            extract_inputs([raw], output, recursive=True, provenance=provenance,
-                           recognizer_provider=lambda: Recognizer([Result("14:49:31")] * 8), **options)
-            before = {name: verified_manifest(output / name)["output_hashes"] for name in ("300", "301")}
-            (raw / "302").mkdir()
-            (raw / "302" / "broken.avi").touch()
-            with patch.dict(os.environ, {"SLURM_CPUS_PER_TASK": "2"}):
-                result = extract_inputs([raw], output, recursive=True, workers=2,
-                                        expected_videos=3, provenance=provenance, **options)
-            self.assertEqual([item["output_bundle"] for item in result["exports"]], ["300", "301"])
-            self.assertTrue(all(item["reused"] for item in result["exports"]))
-            self.assertEqual(len(result["errors"]), 1)
-            self.assertEqual(result["errors"][0]["output_bundle"], "302")
-            self.assertIn("Cannot open video", result["errors"][0]["error"])
-            self.assertEqual(result["execution"]["workers_used"], 2)
-            self.assertEqual(result["performance"]["fresh_frame_count"], 0)
-            self.assertEqual(result["performance"]["process_cpu_scope"], "coordinator_only")
-            for name in before:
-                self.assertEqual(verified_manifest(output / name)["output_hashes"], before[name])
-            for item in result["exports"] + result["errors"]:
-                self.assertTrue((output / item["log"]).is_file())
-            self.assertTrue((output / "batch_summary.json").is_file())
+            (raw / "300").mkdir(parents=True)
+            make_video(raw / "300/recording.avi")
+            (output / "300").mkdir(parents=True)
+            (output / "300/frame_timestamps.csv").write_text("existing")
+            with patch("glare_video_timestamps.batch.run_video_process") as worker:
+                with self.assertRaises(FileExistsError):
+                    extract_inputs([raw], output, recursive=True, workers=2)
+            worker.assert_not_called()
+            self.assertEqual((output / "300/frame_timestamps.csv").read_text(), "existing")
 
     def test_process_supervisors_are_bounded_and_summary_has_stable_order(self):
         """Only two video tasks overlap even when four inputs are queued."""

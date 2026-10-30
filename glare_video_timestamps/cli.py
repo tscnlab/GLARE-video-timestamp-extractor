@@ -17,6 +17,7 @@ def build_parser():
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--input", type=Path, nargs="+", required=True, help="One or more video files or folders.")
     parser.add_argument("--output-folder", type=Path, required=True)
+    parser.add_argument("--log-folder", type=Path, help="Internal logs; default: output-folder-logs, outside the published data.")
     parser.add_argument("--recursive", action="store_true", help="Search folders recursively and preserve their relative structure.")
     parser.add_argument("--workers", type=int, default=1,
                         help="Concurrent independent CPU videos (default: 1). Each worker uses --cpu-threads native threads.")
@@ -55,7 +56,6 @@ def build_parser():
                         help="Zero-based source frame where a bounded test starts (default: 0).")
     parser.add_argument("--test-duration-frames", type=int,
                         help="Frames to analyze from the test start; default: all remaining frames.")
-    parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--require-release", action="store_true")
     parser.add_argument("--no-progress", action="store_true")
     parser.add_argument("--progress-step", type=int, default=300)
@@ -70,14 +70,14 @@ def main(arguments=None):
     try:
         result = extract_inputs(
             args.input, args.output_folder, recursive=args.recursive,
-            workers=args.workers, expected_videos=args.expected_videos,
+            log_folder=args.log_folder, workers=args.workers, expected_videos=args.expected_videos,
             roi=tuple(args.roi), scale=args.scale, batch_size=args.batch_size,
             cpu_threads=args.cpu_threads, enable_mkldnn=args.enable_mkldnn,
             min_confidence=args.min_confidence, timestamp_format=args.timestamp_format,
             fraction_digits=digits, device=args.device, model_name=args.model_name,
             model_dir=args.model_dir, test_start_frame=args.test_start_frame,
             test_duration_frames=args.test_duration_frames,
-            overwrite=args.overwrite, require_released_checkout=args.require_release,
+            require_released_checkout=args.require_release,
             progress=not args.no_progress, progress_step=args.progress_step,
             lamp_roi=None if args.no_light_detection else tuple(args.lamp_roi),
             lamp_config=LightConfig(args.lamp_channel, args.lamp_min_edge,

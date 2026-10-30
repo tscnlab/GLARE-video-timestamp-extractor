@@ -1,4 +1,4 @@
-"""Discover video inputs and export independent, resumable per-video bundles."""
+"""Discover video inputs and export independent per-video bundles."""
 
 import json
 import os
@@ -28,7 +28,7 @@ def discover_videos(inputs, output_folder, recursive=False):
     """Return sorted (video, bundle-folder) pairs with collision checks.
 
     Participant videos map directly to output/<participant>/, without a video
-    stem subfolder. Recursive folders preserve relative parent directories.
+    stem or nested source-directory subfolder.
     Numeric single-participant folders/files retain the participant ID even
     when supplied directly. Generic top-level videos still use their stems.
     Resource forks/hidden paths and any output subtree are excluded. Different
@@ -51,7 +51,8 @@ def discover_videos(inputs, output_folder, recursive=False):
                     resolved = path.resolve()
                     if output == resolved or output in resolved.parents:
                         continue
-                    relative = path.relative_to(source).parent
+                    parts = path.relative_to(source).parts
+                    relative = Path(source.name) if source.name.isdigit() else Path(parts[0]) if len(parts) > 1 else Path(".")
                     if relative == Path("."):
                         relative = Path(source.name if source.name.isdigit() else path.stem)
                     pairs.append((resolved, relative))
@@ -81,15 +82,15 @@ def extract_job(video, destination, output, provenance, options, *,
         manifest = extract_video(video, destination, provenance=provenance,
                                  recognizer_provider=recognizer_provider, **options)
         wall, cpu = time.perf_counter() - started, time.process_time() - cpu_started
-        rate = None if manifest["reused"] else frames_per_second(manifest["decoded_frame_count"], wall)
+        rate = frames_per_second(manifest["decoded_frame_count"], wall)
         exported = {"source_video_file": video.name,
                     "output_bundle": destination.relative_to(output).as_posix(),
-                    "frame_count": manifest["decoded_frame_count"], "reused": manifest["reused"],
+                    "frame_count": manifest["decoded_frame_count"], "reused": False,
                     "wall_seconds": wall, "process_cpu_seconds": cpu,
                     "mean_process_cpu_cores": cpu / wall if wall > 0 else None,
                     "frames_per_second": rate, "model_already_loaded": model_already_loaded,
                     "release_id": provenance["release_id"]}
-        detail = "reused; no extraction benchmark" if manifest["reused"] else f"{rate:.2f} frames/s end-to-end"
+        detail = f"{rate:.2f} frames/s end-to-end"
         print(f"  completed in {wall:.2f} s; {detail}", file=sys.stderr, flush=True)
         return {"export": exported}
     except Exception as error:
@@ -129,29 +130,27 @@ def run_video_process(video, destination, output, run_folder, provenance, option
                                      stdout=handle, stderr=subprocess.STDOUT,
                                      env=environment, check=False)
         if process.returncode:
-            raise RuntimeError(f"Worker exited {process.returncode}; inspect {log.relative_to(output)}")
+            raise RuntimeError(f"Worker exited {process.returncode}; inspect {log}")
         result = json.loads(result_path.read_text(encoding="utf-8"))
         if "export" not in result and "error" not in result:
             raise ValueError("Worker result contains neither an export nor an error")
-        result.get("export", result.get("error"))["log"] = log.relative_to(output).as_posix()
+        result.get("export", result.get("error"))["log"] = str(log)
         return result
     except (OSError, ValueError, RuntimeError) as error:
         return {"error": {"source_video_file": video.name,
                           "output_bundle": relative.as_posix(),
                           "wall_seconds": time.perf_counter() - started,
-                          "log": log.relative_to(output).as_posix(), "error": str(error)}}
+                          "log": str(log), "error": str(error)}}
 
 
 def extract_inputs(inputs, output_folder, *, recursive=False, workers=1, expected_videos=None,
                    require_released_checkout=False, recognizer_provider=None,
-                   provenance=None, **options):
+                   provenance=None, log_folder=None, **options):
     """Export inputs serially or with bounded independent CPU video processes.
 
     Return a summary with successful exports and per-video errors. Existing
-    matching bundles are reused without loading the model. A failed video does
-    not discard completed exports; rerunning resumes from them. Per-video wall
-    and process CPU timings include the complete extraction call and cleanup.
-    Reuse checks are timed but never counted as fresh extraction throughput.
+    measurement outputs are refused. A failed video does not discard completed
+    exports. Per-video wall and process CPU timings include the complete extraction call and cleanup.
     workers=1 shares one lazy model; larger counts start fresh interpreters
     with capped native threads. expected_videos optionally guards discovery
     before any extraction/output is started.
@@ -170,6 +169,8 @@ def extract_inputs(inputs, output_folder, *, recursive=False, workers=1, expecte
     if require_released_checkout:
         require_release(provenance)
     jobs = discover_videos(inputs, output_folder, recursive)
+    if any(any((destination / name).exists() for name in ("manifest.json", "frame_timestamps.csv", "qc.json", "light_transitions.csv")) for _, destination in jobs):
+        raise FileExistsError("Measurement outputs already exist; use a new output folder")
     if expected_videos is not None and len(jobs) != expected_videos:
         raise ValueError(f"Expected {expected_videos} videos, discovered {len(jobs)}; no extraction started")
     active_workers = min(workers, len(jobs))
@@ -203,7 +204,7 @@ def extract_inputs(inputs, output_folder, *, recursive=False, workers=1, expecte
                                          model_already_loaded=loaded is not None)
     else:
         output.mkdir(parents=True, exist_ok=True)
-        runs = output / ".runs"
+        runs = Path(log_folder) if log_folder else output.with_name(output.name + "-logs")
         runs.mkdir(exist_ok=True)
         run_folder = Path(tempfile.mkdtemp(prefix="run-", dir=runs))
         print(f"Per-video logs: {run_folder}", file=sys.stderr, flush=True)
@@ -239,7 +240,7 @@ def extract_inputs(inputs, output_folder, *, recursive=False, workers=1, expecte
         "cpu_threads_per_worker": options.get("cpu_threads", DEFAULT_CPU_THREADS),
         "native_thread_policy": "match_cpu_threads" if workers > 1 else "inherit",
         "discovered_video_count": len(jobs), "expected_video_count": expected_videos,
-        "log_folder": run_folder.relative_to(output).as_posix() if run_folder else None,
+        "log_folder": str(run_folder) if run_folder else None,
         "input_inventory": [{"source_video_file": video.name,
                              "output_bundle": destination.relative_to(output).as_posix()}
                             for video, destination in jobs],
@@ -249,13 +250,10 @@ def extract_inputs(inputs, output_folder, *, recursive=False, workers=1, expecte
         "process_cpu_seconds_before_summary_write": time.process_time() - batch_cpu_started,
         "process_cpu_scope": "coordinator_only" if workers > 1 else "extractor_process",
         "summed_video_process_cpu_seconds": sum(item["process_cpu_seconds"] for item in exports),
-        "fresh_frame_count": sum(item["frame_count"] for item in exports if not item["reused"]),
-        "reused_export_count": sum(item["reused"] for item in exports),
+        "fresh_frame_count": sum(item["frame_count"] for item in exports),
     }
-    output.mkdir(parents=True, exist_ok=True)
-    # Only the coordinator publishes this file; participant bundles remain
-    # resumable even if the batch is interrupted before summary publication.
-    staged_summary = output / ".batch_summary.json.tmp"
-    write_json(staged_summary, summary)
-    os.replace(staged_summary, output / "batch_summary.json")
+    summary_folder = Path(log_folder) if log_folder else output.with_name(output.name + "-logs")
+    summary_folder.mkdir(parents=True, exist_ok=True)
+    summary["command"] = [sys.executable, *sys.argv]
+    write_json(summary_folder / "batch_summary.json", summary)
     return summary

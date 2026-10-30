@@ -12,23 +12,9 @@ set -euo pipefail
 
 # Set DATA_ROOT when submitting; pass --sweep and other benchmark options as args.
 : "${DATA_ROOT:?Set DATA_ROOT to the face-video root accessible on the compute node}"
-# Nyx has no task-binding plugin. Use an exclusive node and explicit OCR thread
-# limits for unbound screening; opt into checked binding only where supported.
-BENCHMARK_PLACEMENT="${BENCHMARK_PLACEMENT:-unbound}"
+# Nyx does not enforce CPU affinity; explicitly record unbound screening.
 srun_options=(--exact --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}")
-case "${BENCHMARK_PLACEMENT}" in
-    unbound)
-        placement_options=(--unbound-screening)
-        ;;
-    bound)
-        srun_options+=(--threads-per-core=1 --cpu-bind=verbose,threads)
-        placement_options=(--max-affinity-cpus "${SLURM_CPUS_PER_TASK}")
-        ;;
-    *)
-        printf 'BENCHMARK_PLACEMENT must be unbound or bound\n' >&2
-        exit 2
-        ;;
-esac
+placement_options=(--unbound-screening)
 CONTAINER_IMAGE="${CONTAINER_IMAGE:-GLARE-video-timestamp-extractor.sif}"
 export APPTAINER_BIND="/run,/ptmp,/scratch,/tmp,/opt/ohpc,${HOME}"
 export APPTAINERENV_GLARE_BENCHMARK_STORAGE_LABEL="nyx-ptmp"

@@ -99,7 +99,7 @@ def run_trial(arguments, folder, settings, inherit_thread_env):
     process_wall = time.perf_counter() - started
     if result.returncode:
         raise RuntimeError(f"Extractor exited {result.returncode}; inspect {folder.name}/run.log")
-    summary = json.loads((folder / "exports" / "batch_summary.json").read_text())
+    summary = json.loads((folder / "exports-logs" / "batch_summary.json").read_text())
     if summary["errors"] or len(summary["exports"]) != 1 or summary["exports"][0]["reused"]:
         raise RuntimeError(f"Expected exactly one fresh successful export; inspect {folder.name}/run.log")
     exported = summary["exports"][0]
@@ -158,7 +158,7 @@ def main(arguments=None):
     options = extraction_parser().parse_args([*forwarded, "--output-folder", str(args.output_folder)])
     if options.workers != 1:
         parser.error("CPU tuning measures one video process; use --workers 1")
-    if args.repeats < 1 or options.device != "cpu" or options.overwrite:
+    if args.repeats < 1 or options.device != "cpu":
         parser.error("Use --repeats >= 1, --device cpu, and no --overwrite")
     if options.test_duration_frames is None:
         parser.error("Set --test-duration-frames explicitly to bound screening cost")

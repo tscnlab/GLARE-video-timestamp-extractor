@@ -27,7 +27,7 @@ class BatchTests(unittest.TestCase):
             output = root / "exports"
             jobs = discover_videos([source], output, recursive=True)
             self.assertEqual(len(jobs), 1)
-            self.assertEqual(jobs[0][1], output.resolve() / "300" / "session")
+            self.assertEqual(jobs[0][1], output.resolve() / "300")
             with self.assertRaisesRegex(ValueError, "No videos"):
                 discover_videos([source], output)
 
@@ -88,23 +88,10 @@ class BatchTests(unittest.TestCase):
                                         provenance={"release_id": "test"})
             self.assertEqual(len(result["exports"]), 1)
             self.assertEqual(len(result["errors"]), 1)
-            self.assertTrue((root / "exports" / "batch_summary.json").is_file())
+            self.assertTrue((root / "exports-logs" / "batch_summary.json").is_file())
             self.assertGreaterEqual(result["exports"][0]["wall_seconds"], 0)
             self.assertGreater(result["exports"][0]["frames_per_second"], 0)
             self.assertEqual(result["performance"]["fresh_frame_count"], 3)
-
-    def test_reused_export_is_not_an_extraction_benchmark(self):
-        """Cached frame counts must not inflate fresh extraction throughput."""
-        with tempfile.TemporaryDirectory() as value:
-            root = Path(value)
-            (root / "a.avi").touch()
-            with patch("glare_video_timestamps.batch.extract_video", return_value={
-                "decoded_frame_count": 1000, "reused": True
-            }):
-                result = extract_inputs([root], root / "exports", provenance={"release_id": "test"})
-            self.assertIsNone(result["exports"][0]["frames_per_second"])
-            self.assertEqual(result["performance"]["fresh_frame_count"], 0)
-            self.assertEqual(result["performance"]["reused_export_count"], 1)
 
     def test_cli_explicit_precision_and_input_selection(self):
         """The CLI exposes observed precision rather than a target interpolation rate."""
@@ -148,7 +135,7 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(extract.call_args.kwargs["enable_mkldnn"])
 
     def test_shared_model_receives_cpu_settings_once(self):
-        """Batch reuse does not lose settings or create one model per video."""
+        """A serial batch preserves CPU settings and loads its model only once."""
         with tempfile.TemporaryDirectory() as value:
             root = Path(value)
             (root / "a.avi").touch()

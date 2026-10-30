@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from glare_video_timestamps.extraction import DEFAULT_CPU_THREADS, create_recognizer, extract_video, matching_export
+from glare_video_timestamps.extraction import DEFAULT_CPU_THREADS, create_recognizer, extract_video
 
 
 class Result:
@@ -117,19 +117,20 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(qc["midnight_rollover_count"], 1)
         self.assertEqual(qc["backwards_timestamp_count"], 1)
 
-    def test_complete_export_is_reused_without_loading_ocr(self):
-        """Matching source/config and artifact hashes are required before reuse."""
+    def test_existing_export_is_refused_without_loading_ocr(self):
+        """A fresh-only extraction leaves complete previous bundles untouched."""
         _, _, first = self.export([Result("14:49:31")] * 4)
+        before = (self.output / "frame_timestamps.csv").read_bytes()
         provider = Mock(side_effect=RuntimeError("must not load OCR"))
-        reused = extract_video(self.video, self.output, progress=False,
-                               recognizer_provider=provider, provenance=self.provenance, lamp_roi=None)
-        self.assertTrue(reused["reused"])
-        self.assertEqual(reused["performance"], first["performance"])
-        provider.assert_not_called()
-        (self.output / "frame_timestamps.csv").write_text("altered")
-        self.assertIsNone(matching_export(self.output, first["input_video_identity"], first["extraction_config"]))
         with self.assertRaises(FileExistsError):
-            extract_video(self.video, self.output, progress=False, provenance=self.provenance)
+            extract_video(self.video, self.output, progress=False,
+                          recognizer_provider=provider, provenance=self.provenance, lamp_roi=None)
+        provider.assert_not_called()
+        self.assertEqual((self.output / "frame_timestamps.csv").read_bytes(), before)
+        (self.output / "frame_timestamps.csv").write_text("altered")
+        from glare_video_timestamps.comparison import verified_manifest
+        with self.assertRaises(ValueError):
+            verified_manifest(self.output)
 
     def test_profile_times_lazy_predictions_and_preserves_output_hashes(self):
         """Profiling consumes no extra OCR, counts partial batches, and changes no CSV/QC."""
@@ -147,10 +148,10 @@ class ExportTests(unittest.TestCase):
 
         recognizer = LazyRecognizer(readings)
         with patch("glare_video_timestamps.performance.time.perf_counter", side_effect=lambda: clock[0]):
-            result = extract_video(self.video, self.output, progress=False,
+            result = extract_video(self.video, self.root / "profiled", progress=False,
                                    recognizer_provider=lambda: recognizer, provenance=self.provenance,
-                                   lamp_roi=None, batch_size=3, overwrite=True)
-        saved = json.loads((self.output / "manifest.json").read_text())
+                                   lamp_roi=None, batch_size=3)
+        saved = json.loads((self.root / "profiled" / "manifest.json").read_text())
         profile = result["performance"]
         self.assertEqual(recognizer.offset, 4)
         self.assertEqual(profile["stage_wall_seconds"]["ocr_inference"], 4)
@@ -163,23 +164,19 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(profile["stage_wall_seconds"]["lamp_detection"], 0)
         self.assertNotIn("performance", result["extraction_config"])
 
-    def test_failed_overwrite_preserves_previous_complete_bundle(self):
-        """A decoding problem cannot replace a valid previously published CSV."""
-        self.export([Result("14:49:31")] * 4)
-        previous = (self.output / "frame_timestamps.csv").read_bytes()
+    def test_failed_decode_publishes_no_bundle(self):
+        """Incomplete decoded frame coverage cannot be published as complete."""
         import glare_video_timestamps.extraction as module
         original = module.video_metadata
 
         def wrong_count(video):
-            """Simulate container metadata reporting missing frames."""
-            info = original(video)
-            info["reported_frame_count"] = 8
-            return info
+            """Simulate container metadata reporting more frames than were decoded."""
+            return {**original(video), "reported_frame_count": 8}
 
         with patch.object(module, "video_metadata", side_effect=wrong_count):
             with self.assertRaisesRegex(ValueError, "Decoding stopped"):
-                self.export([Result("14:49:31")] * 4, overwrite=True)
-        self.assertEqual((self.output / "frame_timestamps.csv").read_bytes(), previous)
+                self.export([Result("14:49:31")] * 4)
+        self.assertFalse((self.output / "manifest.json").exists())
 
     def test_bounded_test_is_explicit_and_can_clip_to_source_end(self):
         """Short tests declare their scope and retain the actual decoded count."""
@@ -222,8 +219,8 @@ class ExportTests(unittest.TestCase):
             provider.assert_not_called()
             self.assertFalse(self.output.exists())
 
-    def test_cpu_options_are_recorded_and_prevent_wrong_cache_reuse(self):
-        """Changing thread count or acceleration requires a new bundle/overwrite."""
+    def test_cpu_options_are_recorded_and_existing_outputs_are_refused(self):
+        """Changing thread count or acceleration requires a new output folder."""
         _, _, manifest = self.export([Result("14:49:31")] * 4, cpu_threads=2)
         self.assertEqual(manifest["extraction_config"]["cpu_threads"], 2)
         self.assertFalse(manifest["extraction_config"]["enable_mkldnn"])
