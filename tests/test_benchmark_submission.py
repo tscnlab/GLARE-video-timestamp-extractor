@@ -73,6 +73,11 @@ class SubmissionTests(unittest.TestCase):
                             ("--output-folder", "/exports")):
             self.assertEqual(args[args.index(flag) + 1], value)
         self.assertIn("--mkldnn", args)
+        # Replay the recorded command through a stub, including paths with spaces.
+        recorded = (self.root / "logs/timestamps-123/command.txt").read_text()
+        replay = subprocess.run(["bash", "-c", 'sbatch() { printf "<%s>\n" "$@"; }; ' + recorded],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(replay.stdout.splitlines(), ["<run.sh>"])
         self.assertNotIn("--test-start-frame", args)
         self.assertNotIn("--test-duration-frames", args)
         self.assertNotIn("--overwrite", args)
