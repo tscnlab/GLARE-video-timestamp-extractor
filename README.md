@@ -153,3 +153,9 @@ execution and retain its exact commit and command. After tagging the reviewed
 commit `v1.0.0`, append `--require-release` to require a clean matching release.
 No tag is created by extraction. The installed `glare-video-timestamps` command
 accepts the same options as the Python script.
+
+## Licence
+
+The source code in this repository is released under the [MIT Licence](LICENSE).
+Third-party packages, container images and model weights are installed
+separately and remain under their own licences.

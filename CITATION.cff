@@ -1,9 +1,14 @@
 cff-version: 1.2.0
-message: "Please cite the released version and exact commit recorded in your export manifest. Add a repository URL or DOI after publishing this repository."
+message: "Please cite the released version and exact commit recorded in your export manifest."
 title: "GLARE-video-timestamp-extractor"
 type: software
-version: 1.0.0
-date-released: 2026-10-30
+version: 1.0.1
+date-released: 2026-12-01
+license: MIT
+repository-code: "https://github.com/tscnlab/GLARE-video-timestamp-extractor"
 authors:
-  - name: "GLARE research team"
+  - family-names: "Bickerstaff"
+    given-names: "Lucien"
+    orcid: "https://orcid.org/0000-0002-2683-8130"
+    affiliation: "Max Planck Institute for Biological Cybernetics; Technical University of Munich"
 abstract: "Frame-by-frame OCR of burned-in video clocks, preserving displayed timestamp precision and export provenance."
