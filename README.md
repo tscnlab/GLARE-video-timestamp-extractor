@@ -148,9 +148,12 @@ records historical results, including the corrected full v0.4.2 cohort. Faster
 settings can change confidence even when timestamps/events match; cross-platform
 bitwise equivalence is not promised. Old exports remain untouched.
 
-Version metadata is prepared as 1.0.0. Commit the tested source before cluster
+The cohort exports were produced with release v1.0.0. Release v1.0.1 adds
+the licence and citation metadata only; extraction behaviour is unchanged.
+
+Version metadata is prepared as 1.0.1. Commit the tested source before cluster
 execution and retain its exact commit and command. After tagging the reviewed
-commit `v1.0.0`, append `--require-release` to require a clean matching release.
+commit `v1.0.1`, append `--require-release` to require a clean matching release.
 No tag is created by extraction. The installed `glare-video-timestamps` command
 accepts the same options as the Python script.
 
